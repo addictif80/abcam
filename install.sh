@@ -22,11 +22,11 @@ die()  { printf '\033[1;31m[nvr] ERREUR :\033[0m %s\n' "$*" >&2; exit 1; }
 # --- Paquets Debian -----------------------------------------------------------
 log "Paquets Debian"
 export DEBIAN_FRONTEND=noninteractive
-apt-get update -qq
-apt-get install -y -qq --no-install-recommends \
+apt-get update
+apt-get install -y --no-install-recommends \
   nginx mariadb-server ffmpeg git curl ca-certificates openssl unzip rsync \
   php8.4-fpm php8.4-cli php8.4-mysql php8.4-mbstring php8.4-xml php8.4-curl php8.4-intl php8.4-zip php8.4-bcmath \
-  composer python3 python3-venv python3-pip nftables fail2ban iproute2 >/dev/null
+  composer python3 python3-venv python3-pip nftables fail2ban iproute2
 
 # --- Utilisateurs système (un par service) -------------------------------------
 log "Utilisateurs et groupes"
