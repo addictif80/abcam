@@ -115,6 +115,7 @@ NVR_KEY_DIR=/etc/nvr/secrets/keys
 NVR_SETUP_TOKEN_FILE=/var/lib/nvr/setup.token
 NVR_PENDING_DIR=/var/lib/nvr/pending
 NVR_STORAGE_ROOT=$STORAGE
+NVR_REQUIRE_MOUNT=${NVR_REQUIRE_MOUNT:-1}
 ENV
   chown root:nvr-web /etc/nvr/app.env; chmod 0640 /etc/nvr/app.env
 fi
@@ -144,7 +145,16 @@ systemctl enable --now php8.4-fpm nginx >/dev/null
 systemctl reload php8.4-fpm; systemctl reload nginx
 
 # --- Stockage -----------------------------------------------------------------------
-if mountpoint -q "$STORAGE"; then
+# NVR_REQUIRE_MOUNT=0 : un seul disque, /mnt/nvr est un simple dossier (le témoin suffit). Défaut : montage exigé.
+REQUIRE_MOUNT="${NVR_REQUIRE_MOUNT:-1}"
+if [ -f /etc/nvr/core.env ] && [ -z "${NVR_REQUIRE_MOUNT:-}" ]; then
+  REQUIRE_MOUNT="$(sed -n 's/^NVR_REQUIRE_MOUNT=//p' /etc/nvr/core.env | head -1)"; REQUIRE_MOUNT="${REQUIRE_MOUNT:-1}"
+fi
+if [ "$REQUIRE_MOUNT" = 0 ]; then
+  warn "NVR_REQUIRE_MOUNT=0 : $STORAGE est un simple dossier du disque système. Prévoyez le seuil d'espace libre (phase 2)."
+  install -d -m 0755 "$STORAGE"
+fi
+if [ "$REQUIRE_MOUNT" = 0 ] || mountpoint -q "$STORAGE"; then
   install -d -m 0750 -o nvr-core -g nvr-core "$STORAGE/rec"
   [ -f "$STORAGE/.nvr-volume" ] || { date -u +%FT%TZ > "$STORAGE/.nvr-volume"; chmod 0644 "$STORAGE/.nvr-volume"; }
   chgrp nvr-stream "$STORAGE/rec"; chmod 0750 "$STORAGE/rec"
@@ -154,7 +164,7 @@ fi
 
 # --- Services -------------------------------------------------------------------------
 log "Services systemd"
-printf 'NVR_STORAGE_ROOT=%s\n' "$STORAGE" > /etc/nvr/core.env; chown root:nvr-core /etc/nvr/core.env; chmod 0640 /etc/nvr/core.env
+printf 'NVR_STORAGE_ROOT=%s\nNVR_REQUIRE_MOUNT=%s\n' "$STORAGE" "$REQUIRE_MOUNT" > /etc/nvr/core.env; chown root:nvr-core /etc/nvr/core.env; chmod 0640 /etc/nvr/core.env
 [ -f /var/lib/nvr/go2rtc/go2rtc.yaml ] || {
   /opt/nvr/venv/bin/python -m nvr_core --init-go2rtc /var/lib/nvr/go2rtc/go2rtc.yaml
   chown nvr-core:nvr-go2rtc /var/lib/nvr/go2rtc/go2rtc.yaml; chmod 0640 /var/lib/nvr/go2rtc/go2rtc.yaml

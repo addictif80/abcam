@@ -14,6 +14,7 @@ from .go2rtc import detect_candidates, render_config
 from .storage import volume_ready
 
 STORAGE_ROOT = os.environ.get("NVR_STORAGE_ROOT", "/mnt/nvr")
+REQUIRE_MOUNT = os.environ.get("NVR_REQUIRE_MOUNT", "1") != "0"
 SOCKET = os.environ.get("NVR_CORE_SOCKET", "/run/nvr-core/core.sock")
 
 
@@ -33,7 +34,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         if self.path == "/health":
-            body = json.dumps({"ok": True, "version": __version__, "storage_ready": volume_ready(STORAGE_ROOT)}).encode()
+            body = json.dumps({"ok": True, "version": __version__, "storage_ready": volume_ready(STORAGE_ROOT, REQUIRE_MOUNT)}).encode()
             self.send_response(200)
         else:
             body, _ = b'{"error":"not found"}', None
