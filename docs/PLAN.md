@@ -4,31 +4,30 @@
 > Rien dans ce document n'a été exécuté contre de vraies caméras ; tout ce qui est marqué
 > « à vérifier » sera confirmé par un essai réel avant d'être déclaré fonctionnel.
 
-## 0. Questions bloquantes (réponses attendues)
+## 0. Décisions prises et points restant à confirmer
 
-1. **Nom de domaine** et **exposition** : Internet public, réseau local seul, ou Tailscale ?
-   Cela décide du certificat (Let's Encrypt HTTP-01 / DNS-01 / `tailscale cert`), du pare-feu,
-   de l'adresse annoncée en WebRTC (candidats ICE) et de la politique fail2ban.
-2. **Port 8555 et Internet** : si exposition publique, WebRTC direct exige 8555 TCP/UDP redirigé
-   vers la VM et une IP publique/DDNS connue. Sinon (LAN/Tailscale), le direct passe par les IP
-   privées et le repli MSE couvre le reste. Lequel ?
-3. **Debian** : 12 (bookworm, PHP 8.2 → **incompatible** avec Laravel 13 qui exige PHP ≥ 8.3) ou
-   13 (trixie, PHP 8.4) ? Je pars sur **Debian 13**. Sinon j'ajoute le dépôt Sury (tiers) — à éviter.
-4. **Serveur LDAP Synology** : hôte, LDAPS (636) ou StartTLS, CA du certificat (interne ?), base DN,
-   attribut d'identifiant (`uid`), et les groupes `nvr_admins/nvr_users/nvr_viewers` existent-ils
-   (type `posixGroup` avec `memberUid`, ou `groupOfNames` avec `member`) ?
-5. **Matériel de la VM** : CPU/RAM alloués, GPU absent (détection de mouvement CPU sur flux 2),
-   taille de `/mnt/nvr` (4 caméras × stream1 ≈ 2–4 Mbit/s ⇒ ≈ 0,3–0,45 To pour 7 jours en continu).
-6. **Modèles Tapo** exacts (C510W, C520WS, C500…) : définit les capacités PTZ réelles et le codec
-   (H.264 vs H.265 — important pour WebRTC/MSE sur iOS).
-7. **Réseau caméras** : VLAN isolé existant ? Les caméras peuvent-elles joindre Internet (cloud Tapo) ?
-   Recommandation : non, bloqué par le routeur.
-8. **SMTP** pour le 2FA e-mail : serveur existant ou à saisir dans l'admin (prévu ainsi) ?
-9. **Dépôt de mise à jour** : l'URL Git depuis laquelle la VM fait `git fetch` (ce dépôt) est-elle
-   publique ou privée (deploy key en lecture seule à prévoir) ? Vérification de signature des tags ?
-10. **Autorisation réseau pour moi** : pour vérifier la doc 1min.ai avant la phase 5 et figer la
-    version de go2rtc (+ somme SHA-256) il me faudra l'accès à `docs.1min.ai` et à l'API de
-    releases GitHub de `AlexxIT/go2rtc` (non autorisés dans cet environnement à ce jour).
+### Décisions (réponses reçues)
+- **Domaine** : saisi dans un **assistant d'installation web** (voir §2.bis) ; panel **exposé sur Internet** (80/443).
+- **Port 8555 non exposé à Internet** : le WebRTC direct ne fonctionnera que depuis le LAN ou Tailscale.
+  Depuis Internet, le client bascule **automatiquement en MSE sur 443** (latence typique 1–3 s au lieu de < 0,5 s).
+  Candidats ICE annoncés : IP LAN + IP Tailscale de la VM (aucune IP publique).
+- **Debian 13** (PHP 8.4, MariaDB 11.8, FFmpeg 7.1 du dépôt Debian) ; Laravel 13.
+- **LDAP** via IP Tailscale. Groupes : familyboard utilise `posixGroup` + `memberUid` (filtre `(&(objectClass=posixGroup)(cn=…))`),
+  je fais pareil, en **lecture seule** (familyboard écrit dans l'annuaire, pas abcam).
+- **Matériel** : 4 cœurs, 2 To+ de disque : largement suffisant (4 caméras × 7 j ≈ 0,3–0,5 To), mouvement CPU sur flux 2 sans souci.
+- **SMTP** : réglé dans l'assistant web puis l'admin. **Dépôt de mise à jour** : GitHub public (pas de clé de déploiement ; vérification des tags).
+- **Accès réseau** : `docs.1min.ai` autorisé, go2rtc consultable : voir §9 (constats).
+
+### À confirmer avant la phase 0
+1. **LDAPS sans vérification de certificat** — je ne peux pas désactiver totalement la vérification (contrainte « certificat vérifié »).
+   Proposition : **épinglage de l'empreinte SHA-256 du certificat** du Synology, affichée dans l'assistant et validée une fois par
+   l'admin (le nom/IP n'a alors pas à correspondre). Le lien Tailscale (WireGuard) protège déjà le transport. D'accord ?
+2. **Modèles** « TCA41 » et « TCA72 » : je ne connais pas ces références Tapo. Donnez-moi le nom exact (étiquette ou app Tapo, ex. C510W) ;
+   ce n'est pas bloquant, les capacités PTZ/codec seront lues par ONVIF.
+3. **Assistant d'installation sur Internet** : risque réel (n'importe qui pourrait prendre la main avant vous). Parade prévue : `install.sh`
+   génère un **jeton d'installation à usage unique** affiché dans le terminal, exigé par l'assistant, qui se verrouille définitivement ensuite.
+   La saisie du domaine déclenche Let's Encrypt (HTTP-01, port 80 ouvert vers la VM, DNS déjà pointé). Le DNS-01/Tailscale reste une option. D'accord ?
+4. **Remote** : sur Internet, WebRTC direct impossible sans 8555. Souhaitez-vous que les téléphones sous Tailscale obtiennent le WebRTC direct (oui, automatique), les autres en MSE ?
 
 ## 1. Ce que j'ai retenu de familyboard — et ce que je corrige
 
@@ -92,6 +91,13 @@ Choix structurants :
 - **Rétention/purge** : tâche `nvr-core` toutes les 5 min : suppression > N jours hors verrous,
   seuil d'espace libre (purge des plus anciens non verrouillés), réconciliation disque ↔ BDD.
 - **Temps** : stockage UTC partout, affichage Europe/Paris côté client.
+
+## 2.bis Assistant d'installation web
+
+`install.sh` (root, idempotent) installe tout et démarre le panel en mode « installation » avec un certificat auto-signé provisoire, puis
+affiche l'URL et le **jeton à usage unique**. L'assistant collecte : domaine, e-mail Let's Encrypt, sous-réseaux caméras autorisés, SMTP, LDAP
+(+ empreinte épinglée), compte admin local (Argon2id + TOTP, aussi créable en CLI). Les actions privilégiées (nginx `server_name`, certbot,
+nftables) sont exécutées par un **assistant root séparé** (`nvr-admin-helper`, même modèle que l'updater) : le processus web n'a jamais de droits root.
 
 ## 3. Pile système, services, utilisateurs
 
@@ -172,7 +178,7 @@ Navigation bas d'écran : **Direct · Timeline · Événements · Caméras · Pl
 
 | Phase | Contenu | Démo / critère de sortie |
 |---|---|---|
-| **0** | Squelette Laravel 13, install.sh (Nginx+TLS+FPM+MariaDB+go2rtc+nvr-core), systemd, nftables, CI Pest/pytest, caméra RTSP factice FFmpeg | `install.sh` rejoué 2× sans erreur sur une VM propre ; page HTTPS ; 80→443 |
+| **0** | Squelette Laravel 13, assistant d'installation web + jeton, install.sh (Nginx+TLS+FPM+MariaDB+go2rtc+nvr-core), systemd, nftables, CI Pest/pytest, caméra RTSP factice FFmpeg | `install.sh` rejoué 2× sans erreur sur une VM propre ; page HTTPS ; 80→443 |
 | **1** | Scan WS-Discovery + ports, ajout en lot/manuel, suivi d'IP par MAC, direct WebRTC+MSE, grille, layouts, PTZ, presets, patrouilles, capacités ONVIF | 4 flux factices en grille ; test réel Tapo (à vous) |
 | **2** | Enregistrement (3 modes), supervision/gel, timeline, événements mouvement + images + clips + tampon, export, verrous, purge, réconciliation | coupures simulées ; disque non monté ⇒ rien écrit |
 | **3** | LDAP (bind), groupes, droits caméra, admin local + TOTP, 2FA e-mail, jetons persistants, appareils | LDAP simulé ; matrice de droits par rôle en tests |
@@ -190,7 +196,14 @@ WebRTC à travers votre NAT/pare-feu, performance sur votre VM, essai de 72 h. U
 
 ## 9. Risques et hypothèses à valider
 
-- Versions go2rtc et FFmpeg figées + sommes SHA-256 : à relever à l'installation (accès réseau demandé §0.10) ; FFmpeg = paquet Debian.
+- **go2rtc** : dernière version taguée observée **v1.11.0** (Dec 2026). Le binaire est téléchargeable ; go2rtc publie sans doute pas de somme officielle ⇒
+  je calculerai le SHA-256 en phase 0 et le figerai dans `packaging/pins.sha256` (confiance au premier téléchargement via TLS : à vous de recouper). FFmpeg = paquet Debian.
+- **go2rtc, constats dans son code** : options `api.allow_paths` (liste blanche de chemins) et `api.unix_listen` (socket Unix) **existent** :
+  je les utilise en plus de la liste blanche Nginx (double barrière). Le module `exec` existe dans le binaire et ne peut pas être retiré : la protection repose sur l'API non joignable hors loopback/socket.
+- **1min.ai, constats dans la doc actuelle** : endpoint `POST https://api.1min.ai/api/chat-with-ai`, en-tête **`API-KEY`** (et non `Authorization: Bearer` comme dans familyboard),
+  corps `{type:"UNIFY_CHAT_WITH_AI", model, promptObject:{prompt, attachments:{images:[…]}}}`. `images` = **URL ou clé d'asset de l'Asset API** : j'enverrai les images
+  via l'**Asset API** (téléversement), jamais une URL publique de mon serveur. Pas de mode « réponse JSON forcée » documenté ⇒ la validation stricte du JSON se fait côté abcam
+  (rejet si le schéma n'est pas respecté). Détails de l'Asset API et des erreurs/quotas à relire au début de la phase 5.
 - Les Tapo n'acceptent qu'un nombre limité de connexions RTSP (≈ 2 par flux) : d'où « une connexion par flux » via go2rtc.
 - Détection de mouvement « fiable » pour le cadre autour de l'objet : seulement l'enveloppe du mouvement (zone, pas classification) ;
   le cadre précis vient de l'IA en phase 5, uniquement si fournie de façon fiable.
