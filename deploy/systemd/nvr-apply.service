@@ -1,0 +1,10 @@
+[Unit]
+Description=Application de la configuration issue de l'assistant web (root, entrées revalidées)
+
+[Service]
+Type=oneshot
+ExecStart=/opt/nvr/venv/bin/python -m nvr_core.apply
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ReadWritePaths=/etc/nginx /etc/nvr /var/lib/nvr/pending

@@ -1,0 +1,183 @@
+#!/usr/bin/env bash
+# Installation / mise en conformité idempotente du NVR sur Debian 13. À lancer en root :
+#   sudo NVR_REF=main ./install.sh        (NVR_REF = tag vX.Y.Z en production)
+# Rejouable sans risque : ne remplace jamais une clé, un secret, la base ni un réglage existant.
+set -euo pipefail
+umask 027
+
+REPO_URL="${NVR_REPO_URL:-https://github.com/addictif80/abcam}"
+REF="${NVR_REF:-main}"
+SRC=/opt/nvr/src
+STORAGE=/mnt/nvr
+
+log()  { printf '\033[1;34m[nvr]\033[0m %s\n' "$*"; }
+warn() { printf '\033[1;33m[nvr] ATTENTION :\033[0m %s\n' "$*" >&2; }
+die()  { printf '\033[1;31m[nvr] ERREUR :\033[0m %s\n' "$*" >&2; exit 1; }
+
+[ "$(id -u)" -eq 0 ] || die "à lancer en root"
+. /etc/os-release
+[ "${ID:-}" = debian ] && [ "${VERSION_ID:-}" = 13 ] || die "Debian 13 requis (détecté : ${PRETTY_NAME:-inconnu})"
+[ "$(uname -m)" = x86_64 ] && ARCH=amd64 || { [ "$(uname -m)" = aarch64 ] && ARCH=arm64 || die "architecture non prise en charge"; }
+
+# --- Paquets Debian -----------------------------------------------------------
+log "Paquets Debian"
+export DEBIAN_FRONTEND=noninteractive
+apt-get update -qq
+apt-get install -y -qq --no-install-recommends \
+  nginx mariadb-server ffmpeg git curl ca-certificates openssl unzip rsync \
+  php8.4-fpm php8.4-cli php8.4-mysql php8.4-mbstring php8.4-xml php8.4-curl php8.4-intl php8.4-zip php8.4-bcmath \
+  composer python3 python3-venv python3-pip nftables fail2ban iproute2 >/dev/null
+
+# --- Utilisateurs système (un par service) -------------------------------------
+log "Utilisateurs et groupes"
+for g in nvr-secrets nvr-stream; do getent group "$g" >/dev/null || groupadd --system "$g"; done
+for u in nvr-web nvr-core nvr-go2rtc; do
+  id "$u" >/dev/null 2>&1 || useradd --system --no-create-home --shell /usr/sbin/nologin --user-group "$u"
+done
+usermod -aG nvr-secrets nvr-web; usermod -aG nvr-secrets,nvr-stream nvr-core; usermod -aG nvr-stream www-data
+
+install -d -m 0750 -o root -g nvr-secrets /etc/nvr /etc/nvr/secrets
+install -d -m 0750 -o root -g nvr-secrets /etc/nvr/secrets/keys
+install -d -m 0750 -o root -g root /etc/nvr/tls
+install -d -m 0755 /opt/nvr
+install -d -m 0750 -o nvr-web -g nvr-web /var/lib/nvr/pending
+install -d -m 0750 -o nvr-core -g nvr-go2rtc /var/lib/nvr/go2rtc
+chgrp nvr-web /var/lib/nvr; chmod 0751 /var/lib/nvr
+
+# --- Code ---------------------------------------------------------------------
+log "Code ($REF)"
+if [ -d "$SRC/.git" ]; then
+  git -C "$SRC" fetch --quiet --tags origin
+else
+  git clone --quiet "$REPO_URL" "$SRC"
+fi
+git -C "$SRC" checkout --quiet "$REF"
+if git -C "$SRC" show-ref --verify --quiet "refs/remotes/origin/$REF"; then git -C "$SRC" merge --quiet --ff-only "origin/$REF"; fi
+ln -sfn "$SRC/app" /opt/nvr/app
+
+# --- go2rtc : version figée + SHA-256 vérifié -----------------------------------
+log "go2rtc"
+# shellcheck disable=SC1091
+. "$SRC/packaging/pins.env"
+want="$(eval echo "\${GO2RTC_SHA256_${ARCH}}")"
+if ! { [ -x /usr/local/bin/go2rtc ] && [ "$(sha256sum /usr/local/bin/go2rtc | cut -d' ' -f1)" = "$want" ]; }; then
+  tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
+  curl -fsSL --proto '=https' -o "$tmp/go2rtc" "$GO2RTC_URL_BASE/$GO2RTC_VERSION/go2rtc_linux_${ARCH}"
+  [ "$(sha256sum "$tmp/go2rtc" | cut -d' ' -f1)" = "$want" ] || die "somme SHA-256 de go2rtc incorrecte : installation refusée"
+  install -m 0755 -o root -g root "$tmp/go2rtc" /usr/local/bin/go2rtc
+fi
+
+# --- Python (venv) --------------------------------------------------------------
+log "Python"
+[ -x /opt/nvr/venv/bin/python ] || python3 -m venv /opt/nvr/venv
+/opt/nvr/venv/bin/pip install --quiet --upgrade "$SRC/core"
+
+# --- Base de données (socket Unix, authentification par utilisateur système) -----
+log "MariaDB"
+cat > /etc/mysql/mariadb.conf.d/99-nvr.cnf <<'CNF'
+[mysqld]
+skip-networking
+character-set-server = utf8mb4
+collation-server = utf8mb4_unicode_ci
+CNF
+systemctl enable --now mariadb >/dev/null
+systemctl restart mariadb
+mariadb -e "CREATE DATABASE IF NOT EXISTS nvr CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+CREATE USER IF NOT EXISTS 'nvr-web'@'localhost' IDENTIFIED VIA unix_socket;
+GRANT ALL PRIVILEGES ON nvr.* TO 'nvr-web'@'localhost'; FLUSH PRIVILEGES;"
+
+# --- Application Laravel ---------------------------------------------------------
+log "Laravel"
+APP=/opt/nvr/app
+chown -R root:root "$SRC"
+install -d -m 0750 -o nvr-web -g nvr-web "$APP/storage" "$APP/bootstrap/cache"
+chown -R nvr-web:nvr-web "$APP/storage" "$APP/bootstrap/cache"
+(cd "$APP" && COMPOSER_ALLOW_SUPERUSER=1 composer install --no-dev --no-interaction --optimize-autoloader --quiet)
+if [ ! -f /etc/nvr/app.env ]; then
+  cat > /etc/nvr/app.env <<ENV
+APP_NAME=NVR
+APP_ENV=production
+APP_DEBUG=false
+APP_URL=https://localhost
+APP_LOCALE=fr
+APP_TIMEZONE=UTC
+LOG_CHANNEL=stderr
+DB_CONNECTION=mariadb
+DB_SOCKET=/run/mysqld/mysqld.sock
+DB_DATABASE=nvr
+DB_USERNAME=nvr-web
+DB_PASSWORD=
+SESSION_DRIVER=database
+SESSION_SECURE_COOKIE=true
+QUEUE_CONNECTION=database
+CACHE_STORE=database
+NVR_KEY_DIR=/etc/nvr/secrets/keys
+NVR_SETUP_TOKEN_FILE=/var/lib/nvr/setup.token
+NVR_PENDING_DIR=/var/lib/nvr/pending
+NVR_STORAGE_ROOT=$STORAGE
+ENV
+  chown root:nvr-web /etc/nvr/app.env; chmod 0640 /etc/nvr/app.env
+fi
+ln -sfn /etc/nvr/app.env "$APP/.env"
+if ! grep -q '^APP_KEY=base64' /etc/nvr/app.env; then
+  key="base64:$(openssl rand -base64 32)"
+  chmod 0660 /etc/nvr/app.env; echo "APP_KEY=$key" >> /etc/nvr/app.env; chmod 0640 /etc/nvr/app.env
+fi
+runuser -u nvr-web -- php "$APP/artisan" migrate --force --no-interaction
+runuser -u nvr-web -- php "$APP/artisan" config:cache
+runuser -u nvr-web -- php "$APP/artisan" route:cache
+
+# --- PHP-FPM, Nginx, TLS interne --------------------------------------------------
+log "PHP-FPM / Nginx"
+install -m 0644 "$SRC/deploy/php/nvr.pool.conf" /etc/php/8.4/fpm/pool.d/nvr.conf
+[ -f /etc/php/8.4/fpm/pool.d/www.conf ] && mv /etc/php/8.4/fpm/pool.d/www.conf /etc/php/8.4/fpm/pool.d/www.conf.disabled
+if [ ! -f /etc/nvr/tls/internal.crt ]; then
+  openssl req -x509 -newkey rsa:3072 -nodes -days 3650 -subj "/CN=nvr.internal" \
+    -keyout /etc/nvr/tls/internal.key -out /etc/nvr/tls/internal.crt 2>/dev/null
+  chmod 0600 /etc/nvr/tls/internal.key
+fi
+[ -f /etc/nginx/nvr-trusted-proxies.conf ] || echo "# aucun proxy de confiance : renseigné par l'assistant d'installation" > /etc/nginx/nvr-trusted-proxies.conf
+rm -f /etc/nginx/sites-enabled/default
+install -m 0644 "$SRC/deploy/nginx/nvr.conf" /etc/nginx/conf.d/nvr.conf
+nginx -t
+systemctl enable --now php8.4-fpm nginx >/dev/null
+systemctl reload php8.4-fpm; systemctl reload nginx
+
+# --- Stockage -----------------------------------------------------------------------
+if mountpoint -q "$STORAGE"; then
+  install -d -m 0750 -o nvr-core -g nvr-core "$STORAGE/rec"
+  [ -f "$STORAGE/.nvr-volume" ] || { date -u +%FT%TZ > "$STORAGE/.nvr-volume"; chmod 0644 "$STORAGE/.nvr-volume"; }
+  chgrp nvr-stream "$STORAGE/rec"; chmod 0750 "$STORAGE/rec"
+else
+  warn "$STORAGE n'est PAS un point de montage : aucun témoin créé, l'enregistrement restera désactivé."
+fi
+
+# --- Services -------------------------------------------------------------------------
+log "Services systemd"
+printf 'NVR_STORAGE_ROOT=%s\n' "$STORAGE" > /etc/nvr/core.env; chown root:nvr-core /etc/nvr/core.env; chmod 0640 /etc/nvr/core.env
+[ -f /var/lib/nvr/go2rtc/go2rtc.yaml ] || {
+  /opt/nvr/venv/bin/python -m nvr_core --init-go2rtc /var/lib/nvr/go2rtc/go2rtc.yaml
+  chown nvr-core:nvr-go2rtc /var/lib/nvr/go2rtc/go2rtc.yaml; chmod 0640 /var/lib/nvr/go2rtc/go2rtc.yaml
+}
+for f in "$SRC"/deploy/systemd/*; do install -m 0644 "$f" /etc/systemd/system/; done
+systemctl daemon-reload
+systemctl enable --now go2rtc nvr-core nvr-queue nvr-scheduler.timer nvr-apply.path >/dev/null
+
+# --- Pare-feu, fail2ban -----------------------------------------------------------------
+log "nftables / fail2ban"
+install -m 0644 "$SRC/deploy/nftables/nvr.nft" /etc/nftables.conf
+nft -c -f /etc/nftables.conf
+systemctl enable --now nftables >/dev/null; systemctl reload nftables || nft -f /etc/nftables.conf
+systemctl enable --now fail2ban >/dev/null
+
+# --- Jeton d'installation (seulement si l'assistant n'est pas terminé) ----------------------
+if [ "$(mariadb -N -e "SELECT value FROM nvr.settings WHERE \`key\`='setup_done'" 2>/dev/null || true)" != 1 ]; then
+  if [ ! -s /var/lib/nvr/setup.token ]; then
+    openssl rand -hex 24 > /var/lib/nvr/setup.token
+    chown nvr-web:nvr-web /var/lib/nvr/setup.token; chmod 0600 /var/lib/nvr/setup.token
+  fi
+  printf '\n  Assistant d'"'"'installation : https://<IP-de-la-VM>/installation\n  Jeton (usage unique) : %s\n\n' "$(cat /var/lib/nvr/setup.token)"
+else
+  log "Installation déjà terminée : aucun jeton généré."
+fi
+log "Terminé."

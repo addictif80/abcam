@@ -7,7 +7,7 @@
 ## 0. Décisions prises et points restant à confirmer
 
 ### Décisions (réponses reçues)
-- **Domaine** : saisi dans un **assistant d'installation web** (voir §2.bis) ; panel **exposé sur Internet** (80/443).
+- **Domaine** : saisi dans un **assistant d'installation web** (voir §2.bis) ; panel **exposé sur Internet via Nginx Proxy Manager**.
 - **Port 8555 non exposé à Internet** : le WebRTC direct ne fonctionnera que depuis le LAN ou Tailscale.
   Depuis Internet, le client bascule **automatiquement en MSE sur 443** (latence typique 1–3 s au lieu de < 0,5 s).
   Candidats ICE annoncés : IP LAN + IP Tailscale de la VM (aucune IP publique).
@@ -18,16 +18,20 @@
 - **SMTP** : réglé dans l'assistant web puis l'admin. **Dépôt de mise à jour** : GitHub public (pas de clé de déploiement ; vérification des tags).
 - **Accès réseau** : `docs.1min.ai` autorisé, go2rtc consultable : voir §9 (constats).
 
-### À confirmer avant la phase 0
-1. **LDAPS sans vérification de certificat** — je ne peux pas désactiver totalement la vérification (contrainte « certificat vérifié »).
-   Proposition : **épinglage de l'empreinte SHA-256 du certificat** du Synology, affichée dans l'assistant et validée une fois par
-   l'admin (le nom/IP n'a alors pas à correspondre). Le lien Tailscale (WireGuard) protège déjà le transport. D'accord ?
-2. **Modèles** « TCA41 » et « TCA72 » : je ne connais pas ces références Tapo. Donnez-moi le nom exact (étiquette ou app Tapo, ex. C510W) ;
-   ce n'est pas bloquant, les capacités PTZ/codec seront lues par ONVIF.
-3. **Assistant d'installation sur Internet** : risque réel (n'importe qui pourrait prendre la main avant vous). Parade prévue : `install.sh`
-   génère un **jeton d'installation à usage unique** affiché dans le terminal, exigé par l'assistant, qui se verrouille définitivement ensuite.
-   La saisie du domaine déclenche Let's Encrypt (HTTP-01, port 80 ouvert vers la VM, DNS déjà pointé). Le DNS-01/Tailscale reste une option. D'accord ?
-4. **Remote** : sur Internet, WebRTC direct impossible sans 8555. Souhaitez-vous que les téléphones sous Tailscale obtiennent le WebRTC direct (oui, automatique), les autres en MSE ?
+### Décisions complémentaires (dernières réponses)
+- **TLS public géré par Nginx Proxy Manager (NPM)**, pas par la VM : pas de certbot/Let's Encrypt dans abcam. La VM sert en **HTTPS sur 443 avec un certificat
+  auto-signé interne** (NPM → `https://<VM>:443`, vérification amont désactivée côté NPM) ; **80 redirige vers 443** pour l'accès direct LAN/Tailscale.
+  Conséquences : Nginx de la VM n'accepte `X-Forwarded-For/Proto` que de l'IP de NPM (`set_real_ip_from`, réglé dans l'assistant) ; limites de débit,
+  fail2ban et journal d'audit utilisent l'IP réelle ; **WebSocket obligatoire dans NPM** (option « Websockets Support », sinon MSE/WebRTC ne se négocient pas) ;
+  HSTS/CSP posés par la VM (NPM ne doit pas les écraser). Le « domaine » saisi dans l'assistant ne sert qu'aux liens, cookies, VAPID et e-mails.
+- **LDAP sans vérification de certificat : confirmé**. Garde-fou conservé : réglage `ldap_tls_verify=off` accepté **uniquement si l'hôte est une IP privée
+  ou Tailscale (RFC 1918, 100.64.0.0/10, fd7a:115c:a1e0::/48)** ; refus sinon. Empreinte épinglée disponible en option.
+- **Modèles** : tels que renvoyés par l'application Tapo (TCA41, TCA72) ; capacités lues par ONVIF.
+- **WebRTC direct via IP locale ou Tailscale : oui, c'est possible et c'est la conception retenue.** La signalisation (offre/réponse SDP) passe par
+  NPM → Nginx → 443 ; le média va **directement** du navigateur vers `IP_VM:8555` (TCP/UDP). Si le téléphone est sous Tailscale, il joint l'IP Tailscale de la VM ;
+  sur le Wi-Fi maison, l'IP locale. go2rtc annonce les deux comme candidats ICE (`webrtc.candidates`, détectés à l'installation et re-détectés au démarrage).
+  nftables n'ouvre 8555 **qu'aux sources 192.168/10/172.16, 100.64.0.0/10 et fd7a:…** (pas Internet, même si la box venait à rediriger le port).
+  Hors de ces réseaux, repli MSE sur 443. Prérequis : `tailscaled` installé et connecté sur la VM (je ne l'installe pas moi-même ; l'assistant détecte son IP).
 
 ## 1. Ce que j'ai retenu de familyboard — et ce que je corrige
 
@@ -94,9 +98,9 @@ Choix structurants :
 
 ## 2.bis Assistant d'installation web
 
-`install.sh` (root, idempotent) installe tout et démarre le panel en mode « installation » avec un certificat auto-signé provisoire, puis
-affiche l'URL et le **jeton à usage unique**. L'assistant collecte : domaine, e-mail Let's Encrypt, sous-réseaux caméras autorisés, SMTP, LDAP
-(+ empreinte épinglée), compte admin local (Argon2id + TOTP, aussi créable en CLI). Les actions privilégiées (nginx `server_name`, certbot,
+`install.sh` (root, idempotent) installe tout et démarre le panel en mode « installation » avec un certificat auto-signé interne (durable : le TLS public est géré par NPM), puis
+affiche l'URL et le **jeton à usage unique**. L'assistant collecte : domaine, IP de NPM de confiance, sous-réseaux caméras autorisés, SMTP, LDAP
+(+ empreinte épinglée), compte admin local (Argon2id + TOTP, aussi créable en CLI). Les actions privilégiées (nginx `server_name`/proxy de confiance,
 nftables) sont exécutées par un **assistant root séparé** (`nvr-admin-helper`, même modèle que l'updater) : le processus web n'a jamais de droits root.
 
 ## 3. Pile système, services, utilisateurs

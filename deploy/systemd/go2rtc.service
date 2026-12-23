@@ -1,0 +1,36 @@
+[Unit]
+Description=go2rtc (flux caméras, WebRTC/MSE)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=nvr-go2rtc
+Group=nvr-stream
+UMask=0007
+RuntimeDirectory=nvr
+RuntimeDirectoryMode=0775
+RuntimeDirectoryPreserve=yes
+ExecStart=/usr/local/bin/go2rtc -config /var/lib/nvr/go2rtc/go2rtc.yaml
+Restart=always
+RestartSec=3
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+CapabilityBoundingSet=
+AmbientCapabilities=
+ReadOnlyPaths=/var/lib/nvr/go2rtc
+InaccessiblePaths=/mnt/nvr /etc/nvr/secrets
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+SystemCallFilter=@system-service
+
+[Install]
+WantedBy=multi-user.target

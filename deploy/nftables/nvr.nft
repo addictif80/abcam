@@ -1,0 +1,36 @@
+#!/usr/sbin/nft -f
+# Pare-feu de la VM NVR. Modifiable via les ensembles ci-dessous (voir docs/exploitation).
+flush ruleset
+
+table inet nvr {
+    # Sources autorisées pour le panel et le média WebRTC : LAN privé + Tailscale. Internet passe par NPM (dans le LAN).
+    set trusted_v4 {
+        type ipv4_addr; flags interval
+        elements = { 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10 }
+    }
+    set trusted_v6 {
+        type ipv6_addr; flags interval
+        elements = { fc00::/7 } # inclut l'ULA Tailscale fd7a:115c:a1e0::/48
+    }
+
+    chain input {
+        type filter hook input priority filter; policy drop;
+        iif "lo" accept
+        ct state established,related accept
+        ct state invalid drop
+        meta l4proto icmp accept
+        meta l4proto ipv6-icmp accept
+        ip saddr @trusted_v4 tcp dport 22 accept
+        ip6 saddr @trusted_v6 tcp dport 22 accept
+        ip saddr @trusted_v4 tcp dport { 80, 443 } accept
+        ip6 saddr @trusted_v6 tcp dport { 80, 443 } accept
+        # Média WebRTC go2rtc : jamais depuis Internet.
+        ip saddr @trusted_v4 tcp dport 8555 accept
+        ip saddr @trusted_v4 udp dport 8555 accept
+        ip6 saddr @trusted_v6 tcp dport 8555 accept
+        ip6 saddr @trusted_v6 udp dport 8555 accept
+        udp sport 41641 accept comment "tailscale direct"
+    }
+    chain forward { type filter hook forward priority filter; policy drop; }
+    chain output  { type filter hook output priority filter; policy accept; }
+}

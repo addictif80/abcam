@@ -1,0 +1,29 @@
+[Unit]
+Description=NVR file de tâches Laravel (notifications, e-mails)
+After=mariadb.service
+
+[Service]
+User=nvr-web
+Group=nvr-web
+SupplementaryGroups=nvr-secrets
+WorkingDirectory=/opt/nvr/app
+ExecStart=/usr/bin/php artisan queue:work --sleep=3 --tries=3 --max-time=3600
+Restart=always
+RestartSec=3
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+ReadWritePaths=/opt/nvr/app/storage /opt/nvr/app/bootstrap/cache
+MemoryDenyWriteExecute=no
+
+[Install]
+WantedBy=multi-user.target

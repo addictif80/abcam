@@ -1,0 +1,20 @@
+<?php
+
+return [
+    // Clés AES hors base et hors dépôt (0750 root:nvr-secrets en production).
+    'key_dir' => env('NVR_KEY_DIR', storage_path('app/keys')),
+    'active_kid' => env('NVR_ACTIVE_KID', 'k1'),
+
+    // Jeton d'installation à usage unique : fichier écrit par install.sh, supprimé à la fin de l'assistant.
+    'setup_token_file' => env('NVR_SETUP_TOKEN_FILE', storage_path('app/setup.token')),
+
+    // Dossier de dépôt des demandes pour l'assistant root (unité nvr-apply.path).
+    'pending_dir' => env('NVR_PENDING_DIR', '/var/lib/nvr/pending'),
+
+    // Stockage vidéo : rien n'est écrit si ce point n'est pas un montage valide portant le témoin.
+    'storage_root' => env('NVR_STORAGE_ROOT', '/mnt/nvr'),
+    'storage_marker' => '.nvr-volume',
+
+    // Socket du service nvr-core (Python).
+    'core_socket' => env('NVR_CORE_SOCKET', '/run/nvr/core.sock'),
+];

@@ -1,0 +1,12 @@
+/app/vendor/
+/app/.env
+/app/storage/*.key
+/app/storage/app/keys/
+/app/storage/app/setup.token
+/app/database/*.sqlite
+/app/node_modules/
+**/__pycache__/
+*.egg-info/
+.venv/
+*.key
+*.token

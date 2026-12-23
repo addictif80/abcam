@@ -1,0 +1,33 @@
+[Unit]
+Description=NVR core (supervision FFmpeg, ONVIF, détection, purge)
+After=network-online.target go2rtc.service mariadb.service
+Wants=go2rtc.service
+
+[Service]
+User=nvr-core
+Group=nvr-core
+SupplementaryGroups=nvr-secrets nvr-stream
+EnvironmentFile=/etc/nvr/core.env
+RuntimeDirectory=nvr-core
+ExecStart=/opt/nvr/venv/bin/python -m nvr_core
+Restart=always
+RestartSec=3
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+ReadWritePaths=/mnt/nvr /var/lib/nvr/go2rtc /run/nvr
+CapabilityBoundingSet=
+SystemCallFilter=@system-service
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+
+[Install]
+WantedBy=multi-user.target

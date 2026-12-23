@@ -1,0 +1,9 @@
+[Unit]
+Description=Surveille les demandes de l'assistant web
+
+[Path]
+PathExists=/var/lib/nvr/pending/apply.json
+Unit=nvr-apply.service
+
+[Install]
+WantedBy=multi-user.target
