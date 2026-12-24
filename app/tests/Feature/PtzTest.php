@@ -173,3 +173,25 @@ it('respecte la limite de positions annoncée par la caméra (8)', function () {
     $this->postJson("/ptz/$id/presets", ['name' => 'Neuvième'])->assertStatus(422)->assertJsonFragment(['message' => 'Nombre maximal de positions atteint (8 pour cette caméra).']);
     expect($this->core->calls)->toBeEmpty();
 });
+
+
+it('renvoie les caméras à nvr-core et réessaie quand il ne les connaît plus (redémarrage)', function () {
+    ($this->as)($this->user);
+    $id = $this->cam->id;
+    $this->cam->setCredentials('cam', 'secret');
+    $unknown = [404, ['error' => 'caméra inconnue du service (synchronisation en attente ?)']];
+    $this->core->sequence['POST /ptz/'.$id.'/move'] = [$unknown, [200, ['ok' => true]]];
+    $this->postJson("/ptz/$id/move", ['pan' => 0.5])->assertOk();
+    $paths = array_map(fn ($c) => $c[0].' '.$c[1], $this->core->calls);
+    expect($paths)->toBe(['POST /ptz/'.$id.'/move', 'POST /sync', 'POST /ptz/'.$id.'/move']);
+    // ... mais une seule fois : jamais de boucle
+    $this->core->calls = [];
+    $this->core->sequence['POST /ptz/'.$id.'/stop'] = [$unknown, $unknown, $unknown];
+    $this->postJson("/ptz/$id/stop")->assertStatus(404);
+    expect(count($this->core->calls))->toBe(3);
+});
+
+it('la synchronisation des caméras n\'est pas lancée en arrière-plan (service oneshot)', function () {
+    $ev = collect(app(\Illuminate\Console\Scheduling\Schedule::class)->events())->first(fn ($e) => str_contains((string) $e->command, 'nvr:sync-cameras'));
+    expect($ev)->not->toBeNull()->and($ev->runInBackground)->toBeFalse()->and($ev->expression)->toBe('* * * * *');
+});

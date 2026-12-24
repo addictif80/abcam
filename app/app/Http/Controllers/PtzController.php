@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\Camera;
 use App\Support\Audit;
 use App\Support\CameraAccess;
+use App\Support\CameraSync;
 use App\Support\CoreClient;
 use App\Support\CoreUnavailable;
 use Illuminate\Http\JsonResponse;
@@ -151,7 +152,14 @@ class PtzController extends Controller
     private function call(callable $fn): array
     {
         try {
-            return $fn();
+            [$code, $d] = $fn();
+            // nvr-core oublie ses caméras à chaque redémarrage : on les lui renvoie tout de suite (au lieu d'attendre la minute suivante) et on réessaie une fois.
+            if ($code === 404 && str_contains((string) ($d['error'] ?? ''), 'inconnue du service')) {
+                CameraSync::push($this->core);
+                [$code, $d] = $fn();
+            }
+
+            return [$code, $d];
         } catch (CoreUnavailable) {
             return [503, ['error' => 'Le service de caméras (nvr-core) est injoignable.']];
         }
