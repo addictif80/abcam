@@ -85,7 +85,12 @@
 
   // ------------------------------- PTZ (plein écran) : joystick tactile, zoom, positions ------------------------------
   let ptzCam = null, ptzTimer = null, ptzCur = { pan: 0, tilt: 0, zoom: 0 }, ptzManage = false, ptzInfo = null;
-  const ptzSend = () => api('POST', '/ptz/' + ptzCam + '/move', ptzCur);
+  const ptzNote = (msg) => { const e = $('ptzerr'); if (e) e.textContent = msg; };
+  const ptzSend = async () => {
+    const r = await api('POST', '/ptz/' + ptzCam + '/move', ptzCur);
+    // Une commande refusée par la caméra doit se voir (sinon le joystick « ne fait rien » sans explication).
+    ptzNote(r.ok ? '' : 'PTZ : ' + ((r.data && (r.data.error || r.data.message)) || ('erreur ' + r.status)));
+  };
   function ptzStart() { if (!ptzTimer) { ptzSend(); ptzTimer = setInterval(ptzSend, 600); } }
   function ptzEnd() {
     if (!ptzTimer && ptzCur.pan === 0 && ptzCur.tilt === 0 && ptzCur.zoom === 0) return;
@@ -117,7 +122,7 @@
     $('ptz').hidden = true; ptzInfo = null; ptzCam = id;
     const r = await api('GET', '/ptz/' + id + '/info');
     if (!r.ok || ptzCam !== id || !r.data.can_ptz) return;
-    $('ptzerr').textContent = r.data.error ? 'PTZ indisponible : ' + r.data.error : '';
+    ptzNote(r.data.error ? 'PTZ indisponible : ' + r.data.error : '');
     ptzInfo = r.data; const c = r.data.caps;
     $('pad').hidden = !c.pan_tilt; $('zoombtns').hidden = !c.zoom; $('presetbox').hidden = !c.presets;
     $('ptz').hidden = !(c.pan_tilt || c.zoom || c.presets || r.data.error); renderPresets();

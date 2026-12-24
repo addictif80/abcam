@@ -10,6 +10,8 @@
     <style>
         :root{--bg:#0e1217;--card:#18202a;--line:#2b3744;--txt:#e8edf2;--mut:#9fb0c0;--acc:#2f7dd1;--err:#ff8a8a}
         *{box-sizing:border-box}
+        [hidden]{display:none !important}
+        .err:empty{display:none}
         body{margin:0;font-family:system-ui,sans-serif;background:var(--bg);color:var(--txt);min-height:100dvh}
         main{max-width:34rem;margin:0 auto;padding:1.25rem 1rem 5rem}
         h1{font-size:1.35rem;margin:.5rem 0 1rem}

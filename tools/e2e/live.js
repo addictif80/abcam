@@ -81,6 +81,10 @@ const badges = (page) => page.$$eval('.tile .badge', (els) => els.map((e) => e.t
   await page.click('.tile:nth-child(1)');
   await page.waitForSelector('#ptz:not([hidden])', { timeout: 15000 });
   ok(await page.isVisible('#pad') && await page.isVisible('#zoombtns') && await page.isVisible('#presetbox'), 'PTZ : joystick, zoom et positions affichés (capacités lues sur la caméra)');
+  ok(!(await page.isVisible('#ptzerr')), 'bandeau d\'erreur PTZ invisible quand il est vide');
+  await page.evaluate(() => { document.getElementById('zoombtns').hidden = true; });
+  ok(!(await page.isVisible('#zoombtns')), 'un bloc marqué « hidden » est réellement masqué (zoom absent si la caméra n\'en a pas)');
+  await page.evaluate(() => { document.getElementById('zoombtns').hidden = false; });
   const state = () => JSON.parse(fs.readFileSync(W + '/onvif_state.json', 'utf8'));
   const pad = await page.locator('#pad').boundingBox();
   const cx = pad.x + pad.width / 2, cy = pad.y + pad.height / 2;

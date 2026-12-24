@@ -1,6 +1,8 @@
 """Diagnostic ONVIF d'une caméra : montre ce qu'elle répond réellement (services, profils, capacités PTZ).
 Usage (en root sur la VM) :  /opt/nvr/venv/bin/python -m nvr_core.diag 192.168.1.118 [port-onvif]
-Le compte caméra est demandé au clavier (jamais en argument ni dans l'historique du shell). Aucune commande de mouvement n'est envoyée."""
+Le compte caméra est demandé au clavier (jamais en argument ni dans l'historique du shell).
+Par défaut AUCUNE commande de mouvement n'est envoyée. Avec --move : après confirmation, un très court mouvement (0,5 s) puis un arrêt,
+et la réponse brute de la caméra (utile quand le joystick ne fait rien)."""
 import getpass
 import re
 import sys
@@ -15,10 +17,12 @@ def show(title: str, cl: OnvifClient, n: int = 1800) -> None:
 
 
 def main() -> int:
-    if len(sys.argv) < 2:
+    args = [a for a in sys.argv[1:] if not a.startswith("--")]
+    move = "--move" in sys.argv
+    if not args:
         print(__doc__)
         return 2
-    ip, port = sys.argv[1], int(sys.argv[2]) if len(sys.argv) > 2 else 2020
+    ip, port = args[0], int(args[1]) if len(args) > 1 else 2020
     user = input("Compte caméra : ").strip()
     pwd = getpass.getpass("Mot de passe : ")
     cl = OnvifClient(ip, port, user, pwd)
@@ -30,6 +34,16 @@ def main() -> int:
         except OnvifError as e:
             print(f"✘ {title} : {e}")
         show(title, cl)
+    if move:
+        if input("La caméra va bouger brièvement (0,5 s vers la droite puis arrêt). Continuer ? [o/N] ").strip().lower() != "o":
+            return 0
+        for title, fn in (("ContinuousMove pan=0.3", lambda: cl.continuous_move(0.3, 0.0, 0.0, seconds=0.5)), ("Stop", lambda: cl.stop())):
+            try:
+                fn()
+                print(f"✔ {title} accepté")
+            except OnvifError as e:
+                print(f"✘ {title} : {e}")
+            show(title, cl, 1200)
     return 0
 
 
