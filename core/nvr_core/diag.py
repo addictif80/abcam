@@ -37,13 +37,17 @@ def main() -> int:
     if move:
         if input("La caméra va bouger brièvement (0,5 s vers la droite puis arrêt). Continuer ? [o/N] ").strip().lower() != "o":
             return 0
-        for title, fn in (("ContinuousMove pan=0.3", lambda: cl.continuous_move(0.3, 0.0, 0.0, seconds=0.5)), ("Stop", lambda: cl.stop())):
+        for title, fn in (("ContinuousMove pan=0.3 (essais automatiques)", lambda: cl.continuous_move(0.3, 0.0, 0.0, seconds=1.0)), ("Stop", lambda: cl.stop())):
             try:
                 fn()
                 print(f"✔ {title} accepté")
             except OnvifError as e:
                 print(f"✘ {title} : {e}")
             show(title, cl, 1200)
+            if title.startswith("ContinuousMove"):
+                for variant, res in cl.move_log:
+                    print(f"   essai « {variant} » : {res}")
+                print(f"   formulation retenue : {cl._move_variant}")
     return 0
 
 

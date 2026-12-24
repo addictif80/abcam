@@ -125,3 +125,45 @@ def test_echec_de_lecture_des_capacites_non_memorise():
         assert cl.capabilities()["pan_tilt"] is True
     finally:
         c.close()
+
+
+@pytest.mark.parametrize("quirk,expected", [(None, "frac"), ("int_only", "int"), ("space_needed", "int_space"), ("no_timeout", "none")])
+def test_mouvement_s_adapte_a_la_camera(quirk, expected):
+    c = FakePtzCamera(quirk=quirk)
+    try:
+        cl = client(c)
+        cl.continuous_move(0.5, 0.0, 0.0, seconds=1.0)
+        assert cl._move_variant == expected and c.state["moves"][-1]["pan"] == 0.5
+        n = len(cl.move_log)
+        cl.continuous_move(0.2, 0.0, 0.0)                 # la formulation retenue est réutilisée sans nouveau tâtonnement
+        assert len(cl.move_log) == n + 1
+    finally:
+        cl.stop() if cl else None
+        c.close()
+
+
+def test_sans_duree_onvif_un_stop_differe_protege_la_camera():
+    import time
+    c = FakePtzCamera(quirk="no_timeout")
+    try:
+        cl = client(c)
+        cl.continuous_move(0.5, 0.0, 0.0, seconds=0.4)
+        assert c.state["stops"] == 0
+        time.sleep(1.0)
+        assert c.state["stops"] == 1                      # arrêt automatique : le navigateur n'a rien envoyé
+        cl.continuous_move(0.5, 0.0, 0.0, seconds=0.4); cl.continuous_move(0.5, 0.0, 0.0, seconds=0.4)   # renouvelé : un seul arrêt final
+        time.sleep(1.0)
+        assert c.state["stops"] == 2
+    finally:
+        c.close()
+
+
+def test_camera_qui_ne_repond_jamais_a_un_mouvement():
+    c = FakePtzCamera(quirk="never")
+    try:
+        cl = client(c)
+        with pytest.raises(OnvifError, match="réponse invalide"):
+            cl.continuous_move(0.5, 0.0, 0.0)
+        assert [v for v, _ in cl.move_log] == ["frac", "int", "int_space", "none"]
+    finally:
+        c.close()

@@ -147,8 +147,9 @@ class FakeWsd:
 class FakePtzCamera:
     """Caméra ONVIF PTZ : GetCapabilities, GetProfiles, GetNodes, ContinuousMove, Stop, presets, home. Vérifie WS-Security."""
 
-    def __init__(self, user="cam", pwd="secret", pan_tilt=True, zoom=True, max_presets=16, home=True, bad_xaddr_host=False, host="127.0.0.1", port=0):
+    def __init__(self, user="cam", pwd="secret", pan_tilt=True, zoom=True, max_presets=16, home=True, bad_xaddr_host=False, host="127.0.0.1", port=0, quirk=None):
         outer = self
+        self.quirk = quirk
         self.state = {"moves": [], "stops": 0, "presets": {}, "next": 1, "home_goto": 0, "home_set": 0, "goto": []}
         self.cfg = dict(pan_tilt=pan_tilt, zoom=zoom, max_presets=max_presets, home=home)
         self.log = []
@@ -189,6 +190,14 @@ class FakePtzCamera:
                              f"<tt:SupportedPTZSpaces>{sp}</tt:SupportedPTZSpaces><tt:MaximumNumberOfPresets>{c['max_presets']}</tt:MaximumNumberOfPresets>"
                              f"<tt:HomeSupported>{'true' if c['home'] else 'false'}</tt:HomeSupported></tptz:PTZNode></tptz:GetNodesResponse>")
                 elif op == "ContinuousMove":
+                    t = g("Timeout")
+                    spaced = b'space="' in body
+                    # Caprices simulés : la connexion est coupée sans réponse (comme la Tapo observée)
+                    if (outer.quirk == "int_only" and (t is None or "." in t)) or (outer.quirk == "no_timeout" and t is not None) or (outer.quirk == "never" ) or (outer.quirk == "space_needed" and not spaced):
+                        outer.state.setdefault("dropped", []).append(t)
+                        self.close_connection = True
+                        self.connection.close()
+                        return
                     pt = next((e for e in root.iter() if e.tag.endswith("}PanTilt") and e.get("x") is not None), None)
                     zm = next((e for e in root.iter() if e.tag.endswith("}Zoom") and e.get("x") is not None), None)
                     s["moves"].append({"pan": float(pt.get("x")) if pt is not None else 0.0, "tilt": float(pt.get("y")) if pt is not None else 0.0,

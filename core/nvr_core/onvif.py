@@ -85,6 +85,9 @@ class OnvifClient:
         self._profile: str | None = None
         self._caps: dict | None = None
         self.last_raw: bytes = b""
+        self.move_log: list[tuple[str, str]] = []
+        self._move_variant: str | None = None
+        self._wd = None
 
     def _soap(self, path: str, body: str, ns_decl: str = "") -> "xml.etree.ElementTree.Element":
         env = (f'<?xml version="1.0" encoding="UTF-8"?><s:Envelope xmlns:s="{NS_ENV}" xmlns:tt="{NS_SCH}" {ns_decl}>'
@@ -98,7 +101,7 @@ class OnvifClient:
             self.last_raw = data            # pour le diagnostic (nvr_core.diag) ; jamais journalisé
             root = ET.fromstring(data)
         except (OSError, http.client.HTTPException, ET.ParseError, DefusedXmlException) as e:
-            raise OnvifError("caméra injoignable ou réponse invalide") from e
+            raise OnvifError(f"caméra injoignable ou réponse invalide ({type(e).__name__})") from e
         if r.status != 200:
             fault = next((e.text for e in root.iter() if _local(e.tag) in ("Text", "Reason") and e.text), "")
             raise OnvifError(f"refusé par la caméra ({r.status}) {fault[:80]}".strip())
@@ -162,20 +165,67 @@ class OnvifClient:
     def _unit(v: float) -> float:
         return max(-1.0, min(1.0, float(v)))
 
-    def continuous_move(self, pan: float, tilt: float, zoom: float = 0.0, seconds: float = 1.0) -> None:
-        """Mouvement borné dans le temps : si l'appelant disparaît, la caméra s'arrête d'elle-même après `seconds`."""
-        secs = max(0.2, min(5.0, float(seconds)))
+    # Formulations équivalentes de ContinuousMove : certaines caméras (firmware léger) coupent la connexion quand la durée a une décimale
+    # (« PT1.0S ») ou quand un attribut `space` est présent/absent. On essaie dans l'ordre et on mémorise celle qui est acceptée.
+    MOVE_VARIANTS = ("frac", "int", "int_space", "none")
+    SPACE_PT = "http://www.onvif.org/ver10/tptz/PanTiltSpaces/VelocityGenericSpace"
+    SPACE_Z = "http://www.onvif.org/ver10/tptz/ZoomSpaces/VelocityGenericSpace"
+
+    def _move_body(self, pan: float, tilt: float, zoom: float, secs: float, variant: str) -> str:
+        sp_pt = f' space="{self.SPACE_PT}"' if variant == "int_space" else ""
+        sp_z = f' space="{self.SPACE_Z}"' if variant == "int_space" else ""
         vel = ""
         if pan or tilt:
-            vel += f'<tt:PanTilt x="{self._unit(pan):.3f}" y="{self._unit(tilt):.3f}"/>'
+            vel += f'<tt:PanTilt x="{self._unit(pan):.3f}" y="{self._unit(tilt):.3f}"{sp_pt}/>'
         if zoom:
-            vel += f'<tt:Zoom x="{self._unit(zoom):.3f}"/>'
-        if not vel:
+            vel += f'<tt:Zoom x="{self._unit(zoom):.3f}"{sp_z}/>'
+        timeout = {"frac": f"<tptz:Timeout>PT{secs:.1f}S</tptz:Timeout>", "none": ""}.get(variant, f"<tptz:Timeout>PT{max(1, round(secs))}S</tptz:Timeout>")
+        return (f"<tptz:ContinuousMove><tptz:ProfileToken>{self.profile_token()}</tptz:ProfileToken>"
+                f"<tptz:Velocity>{vel}</tptz:Velocity>{timeout}</tptz:ContinuousMove>")
+
+    def continuous_move(self, pan: float, tilt: float, zoom: float = 0.0, seconds: float = 1.0) -> None:
+        """Mouvement borné dans le temps : si l'appelant disparaît, la caméra s'arrête d'elle-même après `seconds`
+        (par la durée ONVIF si la caméra la supporte, sinon par un Stop différé armé ici)."""
+        secs = max(0.2, min(5.0, float(seconds)))
+        if not (pan or tilt or zoom):
             return self.stop()
-        self._ptz(f'<tptz:ContinuousMove><tptz:ProfileToken>{self.profile_token()}</tptz:ProfileToken><tptz:Velocity>{vel}</tptz:Velocity>'
-                  f"<tptz:Timeout>PT{secs:.1f}S</tptz:Timeout></tptz:ContinuousMove>")
+        variants = (self._move_variant,) if getattr(self, "_move_variant", None) else self.MOVE_VARIANTS
+        last: OnvifError | None = None
+        saved, self.timeout = self.timeout, min(self.timeout, 2.5)   # tâtonnement : ne pas attendre 5 s par essai
+        for v in variants:
+            try:
+                self._ptz(self._move_body(pan, tilt, zoom, secs, v))
+                self._move_variant = v
+                self.move_log.append((v, "ok"))
+                break
+            except OnvifError as e:
+                self.move_log.append((v, str(e)))
+                last = e
+        else:
+            self.timeout = saved
+            raise last or OnvifError("mouvement refusé")
+        self.timeout = saved
+        self._arm_watchdog(secs if self._move_variant == "none" else None)
+
+    def _arm_watchdog(self, secs: float | None) -> None:
+        """Sans durée ONVIF, rien n'arrêterait la caméra si le navigateur disparaissait : on programme un Stop."""
+        t = getattr(self, "_wd", None)
+        if t:
+            t.cancel()
+        if secs is None:
+            return
+        def fire():
+            try:
+                self.stop()
+            except OnvifError:
+                pass
+        self._wd = threading.Timer(secs + 0.3, fire)
+        self._wd.daemon = True
+        self._wd.start()
 
     def stop(self) -> None:
+        if self._wd:
+            self._wd.cancel()
         self._ptz(f"<tptz:Stop><tptz:ProfileToken>{self.profile_token()}</tptz:ProfileToken><tptz:PanTilt>true</tptz:PanTilt><tptz:Zoom>true</tptz:Zoom></tptz:Stop>")
 
     def presets(self) -> list[dict]:
