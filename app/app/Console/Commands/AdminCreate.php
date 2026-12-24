@@ -44,6 +44,7 @@ class AdminCreate extends Command
         Audit::record('admin_created', $user->id, $login, 'ligne de commande');
 
         $this->info("Administrateur « $login » créé.");
+        $this->line(\App\Support\QrText::render(Totp::uri($secret, $login)));
         $this->line('Ajoutez ce compte dans votre application d\'authentification (saisie manuelle ou lien) :');
         $this->line('  Clé    : '.$secret);
         $this->line('  Lien   : '.Totp::uri($secret, $login));

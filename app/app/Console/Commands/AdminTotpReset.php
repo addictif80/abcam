@@ -25,6 +25,7 @@ class AdminTotpReset extends Command
         $user->setTotpSecret($secret);
         Audit::record('totp_reset', $user->id, $user->login, 'ligne de commande');
         $this->info('Nouveau TOTP pour « '.$user->login.' ».');
+        $this->line(\App\Support\QrText::render(Totp::uri($secret, $user->login)));
         $this->line('  Clé  : '.$secret);
         $this->line('  Lien : '.Totp::uri($secret, $user->login));
 

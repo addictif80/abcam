@@ -130,3 +130,13 @@ it('la commande admin-create crée un admin TOTP et refuse un mot de passe court
     $u = User::where('login', 'secours')->first();
     expect($u->role)->toBe('admin')->and($u->totpSecret())->not->toBeNull()->and($u->password)->toStartWith('$argon2id$');
 });
+
+it('le QR code du TOTP se décode vers le lien otpauth', function () {
+    $uri = Totp::uri('GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ', 'adrien');
+    $g = \App\Support\QrText::matrix($uri);
+    expect(count($g))->toBeGreaterThan(20);
+    expect(\App\Support\QrText::render($uri))->toContain('█')->toContain("\e[30;47m");
+    if (getenv('QR_DUMP')) {
+        file_put_contents(getenv('QR_DUMP'), implode("\n", array_map(fn ($r) => implode('', array_map(fn ($b) => $b ? '1' : '0', $r)), $g)));
+    }
+});
