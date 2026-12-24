@@ -51,6 +51,18 @@ Route::middleware([EnsureInstalled::class])->group(function () {
             Route::post('/patrols/{patrol}/supprimer', 'destroy')->whereNumber('patrol')->middleware('throttle:30,1,patrol-delete:');
         });
 
+        Route::get('/lecture', [\App\Http\Controllers\PlaybackController::class, 'page']);
+        Route::prefix('rec')->controller(\App\Http\Controllers\PlaybackController::class)->group(function () {
+            Route::get('/{camera}/days', 'days')->whereNumber('camera')->middleware('throttle:120,1,rec-days:');
+            Route::get('/{camera}/range', 'range')->whereNumber('camera')->middleware('throttle:240,1,rec-range:');
+            Route::get('/seg/{segment}', 'file')->whereNumber('segment')->middleware('throttle:1200,1,rec-file:');
+        });
+        Route::middleware('role:admin')->controller(\App\Http\Controllers\RecordingAdminController::class)->group(function () {
+            Route::post('/cameras/{camera}/enregistrement', 'camera')->whereNumber('camera')->middleware('throttle:30,1,rec-mode:');
+            Route::post('/stockage/retention', 'retention')->middleware('throttle:20,1,rec-retention:');
+            Route::get('/stockage/etat', 'status');
+        });
+
         Route::middleware('role:admin')->prefix('cameras')->controller(\App\Http\Controllers\CameraController::class)->group(function () {
             Route::get('/', 'index');
             Route::post('/scan', 'scanStart')->middleware('throttle:10,1,cam-scan:');

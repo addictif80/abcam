@@ -58,6 +58,11 @@
         .pitem img,.pitem .noimg{width:5.5rem;height:3.1rem;object-fit:cover;border-radius:.3rem;background:#222;display:block;cursor:pointer}
         .pitem .rest{color:#ffb020}
         .pitem button.x{position:absolute;top:0;right:0;width:auto;margin:0;padding:.1rem .4rem;font-size:.8rem}
+        .pbwrap{position:relative;background:#000;border-radius:.5rem;overflow:hidden;aspect-ratio:16/9}
+        .pbvideo{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#000}
+        .pbmsg{position:absolute;inset:auto 0 .5rem 0;text-align:center;color:#ffd37a;text-shadow:0 0 4px #000;pointer-events:none}
+        .tl{width:100%;height:72px;margin-top:.5rem;border-radius:.4rem;background:#111a;touch-action:none;display:block}
+        .pbctl{margin-top:.5rem;gap:.3rem}.pbctl>*{flex:0 1 auto}.pbctl select{width:auto;padding:.4rem}
         nav.tabs{position:fixed;bottom:0;left:0;right:0;display:flex;background:var(--card);border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom)}
         nav.tabs a{flex:1;text-align:center;padding:.8rem 0;color:var(--mut);text-decoration:none}
         nav.tabs a.on{color:var(--txt);font-weight:600}

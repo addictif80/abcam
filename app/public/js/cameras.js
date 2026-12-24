@@ -16,6 +16,21 @@
     if (r.status === 200) location.reload();
   }));
 
+  // Enregistrement par caméra, conservation, état du stockage
+  const recSave = async (id) => {
+    const mode = document.querySelector('.js-rec[data-id="' + id + '"]').value, audio = document.querySelector('.js-audio[data-id="' + id + '"]').checked;
+    const msg = document.querySelector('.js-recmsg[data-id="' + id + '"]'); msg.textContent = '…';
+    const r = await api('POST', '/cameras/' + id + '/enregistrement', { mode, audio });
+    msg.textContent = r.status === 200 ? (r.data.sync ? 'enregistré' : 'enregistré (synchronisation différée)') : 'refusé';
+  };
+  document.querySelectorAll('.js-rec, .js-audio').forEach((e) => e.addEventListener('change', () => recSave(e.dataset.id)));
+  if ($('retsave')) $('retsave').addEventListener('click', async () => { const r = await api('POST', '/stockage/retention', { retention_days: Number($('ret').value) }); $('recstate').textContent = r.status === 200 ? 'Conservation enregistrée.' : 'Valeur refusée (1 à 365 jours).'; });
+  if ($('recstate')) api('GET', '/stockage/etat').then((r) => {
+    if (r.status !== 200) { $('recstate').textContent = 'État du stockage indisponible.'; return; }
+    const cams = Object.entries(r.data.cameras || {}).map(([id, c]) => 'caméra ' + id + ' : ' + c.state).join(' · ');
+    $('recstate').textContent = (r.data.volume ? 'Volume vidéo prêt' : 'VOLUME VIDÉO ABSENT (aucune écriture)') + (r.data.disk_full ? ' · DISQUE PLEIN' : '') + (cams ? ' · ' + cams : '');
+  });
+
   const scan = $('scan');
   if (!scan) return;
   scan.addEventListener('click', async () => {

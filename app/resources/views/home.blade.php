@@ -3,7 +3,7 @@
 @section('bar')
 <header class="bar">
     <strong>NVR</strong>
-    <span>@if(auth()->user()->isAdmin())<a class="muted" href="/cameras">Caméras</a> · @endif
+    <span><a class="muted" href="/lecture">Relecture</a> · @if(auth()->user()->isAdmin())<a class="muted" href="/cameras">Caméras</a> · @endif
     <form method="post" action="/deconnexion" style="display:inline">@csrf<button class="link">Déconnexion ({{ auth()->user()->login }})</button></form></span>
 </header>
 @endsection

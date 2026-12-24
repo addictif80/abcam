@@ -14,10 +14,24 @@
         <div class="card row" data-id="{{ $c->id }}">
             <div style="flex:3"><strong>{{ $c->name }}</strong><br><span class="muted">{{ $c->ip }}{{ $c->model ? ' · '.$c->model : '' }}</span></div>
             <button class="sec sm js-del" data-id="{{ $c->id }}">Supprimer</button>
+            <div class="row" style="flex-basis:100%">
+                <label style="margin:0;font-weight:400">Enregistrement
+                    <select class="js-rec" data-id="{{ $c->id }}" style="width:auto"><option value="off" @selected($c->record_mode === 'off')>Arrêté</option><option value="continuous" @selected($c->record_mode === 'continuous')>Continu</option></select></label>
+                <label style="margin:0;font-weight:400;display:flex;gap:.3rem;align-items:center"><input type="checkbox" class="js-audio" data-id="{{ $c->id }}" style="width:auto" @checked($c->record_audio)> Audio</label>
+                <span class="js-recmsg muted" data-id="{{ $c->id }}"></span>
+            </div>
         </div>
     @empty
         <p class="muted">Aucune caméra pour l'instant.</p>
     @endforelse
+    </div>
+
+    <h1>Stockage</h1>
+    <div class="card">
+        <label for="ret" style="margin-top:0">Conservation des enregistrements (jours)</label>
+        <div class="row"><input id="ret" type="number" min="1" max="365" value="{{ (int) \App\Support\Settings::get('retention_days', (string) config('nvr.retention_days')) }}"><button id="retsave" class="sec sm" type="button">Enregistrer</button></div>
+        <p id="recstate" class="muted"></p>
+        <p class="muted">Les segments et événements plus anciens sont supprimés automatiquement, sauf ceux que vous verrouillez.</p>
     </div>
 
     <h1>Ajouter</h1>

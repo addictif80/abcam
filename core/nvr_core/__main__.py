@@ -40,6 +40,8 @@ def serve(service: Service | None = None, socket_path: str | None = None, patrol
     if patrols:
         import threading
         threading.Thread(target=svc.patrols.run_forever, args=(threading.Event(),), daemon=True, name="patrouilles").start()
+        if svc.rec:
+            threading.Thread(target=svc.rec.run_forever, args=(threading.Event(),), daemon=True, name="stockage").start()
     srv.serve_forever()
 
 

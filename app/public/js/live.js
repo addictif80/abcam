@@ -15,7 +15,7 @@
   let page = 0, editing = false, selected = null, players = [], fullPlayer = null;
 
   const STATES = { connecting: ['Connexion…', 'warn'], webrtc: ['Direct', 'ok'], mse: ['Direct (MSE)', 'ok'], offline: ['Hors ligne', 'bad'] };
-  const badge = (el, s) => { const [t, c] = STATES[s] || STATES.connecting; el.textContent = t; el.className = 'badge ' + c; };
+  const badge = (el, s, detail) => { const [t, c] = STATES[s] || STATES.connecting; el.textContent = t; el.className = 'badge ' + c; el.title = detail ? 'Raison : ' + detail : ''; };
   const api = async (method, url, body) => {
     const r = await fetch(url, { method, headers: { 'X-CSRF-TOKEN': csrf, 'Accept': 'application/json', 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined, credentials: 'same-origin' });
     return { ok: r.ok, data: await r.json().catch(() => null) };
@@ -64,7 +64,7 @@
       grid.append(tile);
       // Flux secondaire en grille ; principal si une seule case ou si la case est grande.
       const kind = (size === 1 || tile.clientWidth >= 900) ? 'main' : 'sub';
-      const p = new window.NvrPlayer.LivePlayer(v, id, kind, (s) => badge(st, s));
+      const p = new window.NvrPlayer.LivePlayer(v, id, kind, (s, d) => badge(st, s, d));
       players.push(p); if (!document.hidden && $('full').hidden) p.start();
     });
     $('page').textContent = 'Page ' + (page + 1) + ' / ' + pages;
@@ -233,7 +233,7 @@
   function openFull(id) {
     stopGrid(); $('full').hidden = false; $('fulltitle').textContent = byId.get(id).name;
     const v = $('fullvideo'); const st = $('fullstate'); badge(st, 'connecting');
-    fullPlayer = new window.NvrPlayer.LivePlayer(v, id, 'main', (s) => badge(st, s)); fullPlayer.start();
+    fullPlayer = new window.NvrPlayer.LivePlayer(v, id, 'main', (s, d) => badge(st, s, d)); fullPlayer.start();
     if ($('full').requestFullscreen) $('full').requestFullscreen().catch(() => {});
     loadPtz(id);
   }

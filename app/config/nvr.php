@@ -15,6 +15,9 @@ return [
     'storage_root' => env('NVR_STORAGE_ROOT', '/mnt/nvr'),
     'storage_marker' => '.nvr-volume',
 
+    // Rétention des enregistrements (jours) : réglage `retention_days` en base (défaut ci-dessous).
+    'retention_days' => (int) env('NVR_RETENTION_DAYS', 7),
+
     // Fuseau des plages horaires (patrouilles, plannings) : heure LOCALE ; tout le reste est stocké en UTC.
     'timezone' => env('NVR_TIMEZONE', 'Europe/Paris'),
 

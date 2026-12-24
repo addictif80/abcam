@@ -152,6 +152,55 @@ const badges = (page) => page.$$eval('.tile .badge', (els) => els.map((e) => e.t
   ok(await page.$('#patrollist .row') === null, 'patrouille supprimée');
   await page.click('#fullclose');
 
+  // 6d. Enregistrement RÉEL (FFmpeg → segments → base) puis relecture dans le navigateur
+  {
+  const post = (url, body) => page.evaluate(([u, b]) => fetch(u, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': document.querySelector('meta[name=csrf-token]').content }, body: JSON.stringify(b) }).then((r) => r.status), [url, body]);
+  const rangeNow = () => page.evaluate(() => { const to = new Date(Date.now() + 3600000).toISOString(), from = new Date(Date.now() - 3600000).toISOString(); return fetch('/rec/1/range?from=' + from + '&to=' + to).then((r) => r.json()).then((j) => j.segments); });
+  ok(await post('/cameras/1/enregistrement', { mode: 'continuous', audio: false }) === 200, 'enregistrement continu activé sur la caméra 1');
+  let segsNow = [];
+  for (let i = 0; i < 60 && segsNow.length < 8; i++) { await page.waitForTimeout(1000); segsNow = await rangeNow(); }
+  ok(segsNow.length >= 8, 'FFmpeg a écrit et indexé des segments : ' + segsNow.length);
+  const contiguous = segsNow.every((s, i) => i === 0 || Math.abs(Date.parse(s.start) - Date.parse(segsNow[i - 1].end)) < 1500);
+  ok(contiguous, 'les segments indexés sont contigus');
+  await page.goto('https://127.0.0.1/lecture');
+  await page.waitForFunction(() => window.NvrPlayback && window.NvrPlayback.state.segs >= 8, null, { timeout: 15000 });
+  const vis = () => page.evaluate(() => [...document.querySelectorAll('.pbvideo')].find((v) => !v.hidden));
+  const st = () => page.evaluate(() => window.NvrPlayback.state);
+  const first = segsNow[1];                                           // on évite le tout premier (plus long : tampon de go2rtc)
+  await page.evaluate((t) => window.NvrPlayback.seek(Date.parse(t), true), first.start);
+  await page.waitForFunction(() => { const v = [...document.querySelectorAll('.pbvideo')].find((x) => !x.hidden); return v && v.videoWidth === 1280 && v.currentTime > 0.5; }, null, { timeout: 15000 });
+  ok(true, 'relecture : image décodée (1280 px) depuis un segment enregistré');
+  const s0 = (await st()).activeSeg; const samples = [];
+  for (let i = 0; i < 16; i++) { await page.waitForTimeout(500); samples.push((await st()).cur); }
+  const mono = samples.every((c, i) => i === 0 || c >= samples[i - 1] - 50);
+  const adv = samples.at(-1) - samples[0];
+  ok(mono && adv > 5500 && adv < 9000, 'lecture continue à travers plusieurs segments (avancée ' + Math.round(adv) + ' ms en 8 s, sans retour en arrière)');
+  ok((await st()).activeSeg !== s0, 'bascule automatique sur le segment suivant (' + s0 + ' → ' + (await st()).activeSeg + ')');
+  await page.selectOption('#speed', '2'); await page.waitForTimeout(300);
+  ok(await page.evaluate(() => [...document.querySelectorAll('.pbvideo')].some((v) => !v.hidden && v.playbackRate === 2)), 'vitesse ×2 appliquée');
+  await page.selectOption('#speed', '1');
+  await page.click('#play'); await page.waitForTimeout(500);
+  const c0 = (await st()).cur; await page.click('#back10'); await page.waitForTimeout(800);
+  const c1 = (await st()).cur;
+  ok(c0 - c1 > 8000 && c0 - c1 < 12000, 'bouton −10 s : ' + Math.round((c0 - c1) / 1000) + ' s en arrière');
+  await page.click('#fwd10'); await page.waitForTimeout(600);
+  ok((await st()).cur - c1 > 8000, 'bouton +10 s');
+  await page.click('#play'); await page.waitForTimeout(600);       // pause
+  const ct0 = await page.evaluate(() => [...document.querySelectorAll('.pbvideo')].find((v) => !v.hidden).currentTime);
+  await page.click('#fnext'); await page.waitForTimeout(500);
+  const ct1 = await page.evaluate(() => [...document.querySelectorAll('.pbvideo')].find((v) => !v.hidden).currentTime);
+  ok(ct1 > ct0 && ct1 - ct0 < 0.2, 'image par image : +' + ((ct1 - ct0) * 1000).toFixed(0) + ' ms');
+  await page.click('#dprev'); await page.waitForTimeout(1200);
+  ok((await page.textContent('#cover')).includes('Aucun enregistrement'), 'la veille : aucun enregistrement');
+  await page.click('#today'); await page.waitForTimeout(1500);
+  ok((await page.textContent('#cover')).includes('min enregistrées'), 'aujourd\'hui : ' + (await page.textContent('#cover')));
+  const rng = await page.evaluate((id) => fetch('/rec/seg/' + id, { headers: { Range: 'bytes=0-99' } }).then(async (r) => [r.status, (await r.arrayBuffer()).byteLength, r.headers.get('content-range')]), segsNow[2].id);
+  ok(rng[0] === 206 && rng[1] === 100, 'fichier servi par Nginx avec requêtes de plage : ' + JSON.stringify(rng));
+  const stat = await page.evaluate(() => fetch('/stockage/etat').then((r) => r.json()));
+  ok(stat.volume === true && stat.cameras['1'] && stat.cameras['1'].state === 'recording', 'état du stockage : ' + JSON.stringify(stat.cameras));
+  await page.goto('https://127.0.0.1/');
+  }
+
   // 7. Droits : un « viewer » sans caméra n'obtient aucun flux (même en connaissant l'adresse)
   const ctx2 = await browser.newContext({ ignoreHTTPSErrors: true });
   const p2 = await ctx2.newPage(); await login(p2, 'vue');
@@ -160,6 +209,8 @@ const badges = (page) => page.$$eval('.tile .badge', (els) => els.map((e) => e.t
   ok(res === 'refusé', 'viewer : WebSocket directe vers cam1_main ' + res);
   const pr = await p2.evaluate(() => fetch('/ptz/1/move', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': document.querySelector('meta[name=csrf-token]').content }, body: '{"pan":1}' }).then((r) => r.status));
   ok(pr === 403, 'viewer : commande PTZ refusée (403)');
+  const sr = await p2.evaluate(() => Promise.all([fetch('/rec/seg/1').then((r) => r.status), fetch('/rec/1/range?from=2026-01-01T00:00:00Z&to=2026-01-02T00:00:00Z').then((r) => r.status)]));
+  ok(sr[0] === 403 && sr[1] === 403, 'viewer sans droit : segment et liste refusés (403) ' + JSON.stringify(sr));
   ok(bad.length === 0, 'aucune requête en erreur (4xx/5xx) pendant le scénario' + (bad.length ? ' : ' + bad.join(' | ') : ''));
   ok(errors.length === 0, 'aucune erreur JavaScript' + (errors.length ? ' : ' + errors.join(' | ') : ''));
   await browser.close();

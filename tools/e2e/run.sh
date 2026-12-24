@@ -8,7 +8,8 @@ W="$(mktemp -d)"; export W
 FPM_BIN="$(ls /usr/sbin/php-fpm* | head -1)"
 cleanup() { [ -f "$W/core.pid" ] && kill "$(cat "$W/core.pid")" 2>/dev/null || true; ip addr del 192.168.77.5/32 dev lo 2>/dev/null || true; ip addr del 192.168.77.6/32 dev lo 2>/dev/null || true; nginx -s stop -c "$W/nginx.conf" >/dev/null 2>&1 || true; [ -f "$W/fpm.pid" ] && kill "$(cat "$W/fpm.pid")" 2>/dev/null || true; kill $(jobs -p) 2>/dev/null || true; pkill -f "$W/" 2>/dev/null || true; }
 trap cleanup EXIT
-mkdir -p "$W/keys" "$W/tls" /run/php
+mkdir -p "$W/keys" "$W/tls" "$W/vol/rec" /run/php
+echo x > "$W/vol/.nvr-volume"
 # Deux adresses PRIVÉES (RFC 1918) sur lo : le service nvr-core refuse (à raison) les caméras en 127.x
 ip addr add 192.168.77.5/32 dev lo; ip addr add 192.168.77.6/32 dev lo
 echo '{"scan_subnets": ["192.168.77.0/24"]}' > "$W/runtime.json"
@@ -33,7 +34,7 @@ PY
 "$NVR_GO2RTC_BIN" -config "$(cat "$W/g.json")" >/dev/null 2>&1 &
 for _ in $(seq 50); do [ -S "$W/g.sock" ] && break; sleep 0.1; done; chmod 0777 "$W/g.sock"
 # nvr-core réel (socket Unix) + synchronisation des caméras comme en production
-(cd "$R/core" && NVR_CORE_SOCKET="$W/core.sock" NVR_RUNTIME_JSON="$W/runtime.json" NVR_GO2RTC_SOCKET="$W/g.sock" NVR_STORAGE_ROOT="$W" NVR_REQUIRE_MOUNT=0 "$NVR_PY" -m nvr_core >/dev/null 2>&1 & echo $! > "$W/core.pid")
+(cd "$R/core" && NVR_CORE_SOCKET="$W/core.sock" NVR_RUNTIME_JSON="$W/runtime.json" NVR_GO2RTC_SOCKET="$W/g.sock" NVR_STORAGE_ROOT="$W/vol" NVR_REQUIRE_MOUNT=0 NVR_DB="sqlite:$W/db.sqlite" NVR_RTSP_PORT=18554 NVR_SEGMENT_SECONDS=3 "$NVR_PY" -m nvr_core >/dev/null 2>&1 & echo $! > "$W/core.pid")
 for _ in $(seq 50); do [ -S "$W/core.sock" ] && break; sleep 0.1; done
 (cd "$R/app" && php artisan nvr:sync-cameras)
 
@@ -56,7 +57,7 @@ EOC
 "$FPM_BIN" -R -y "$W/fpm.conf"
 openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=localhost -keyout "$W/tls/k" -out "$W/tls/c" 2>/dev/null
 echo "set_real_ip_from 127.0.0.1;" > "$W/proxies.conf"; cp /etc/nginx/fastcgi_params "$W/"
-sed -e "s#/etc/nvr/tls/internal.crt#$W/tls/c#; s#/etc/nvr/tls/internal.key#$W/tls/k#; s#/etc/nginx/nvr-trusted-proxies.conf#$W/proxies.conf#g; s#/mnt/nvr/rec/#$W/#; s#/opt/nvr/app/public#$R/app/public#; s#unix:/run/nvr/go2rtc.sock#unix:$W/g.sock#; s#include fastcgi_params;#include $W/fastcgi_params;#; /listen \[::\]/d; /http2 on/d" "$R/deploy/nginx/nvr.conf" > "$W/site.conf"
+sed -e "s#/etc/nvr/tls/internal.crt#$W/tls/c#; s#/etc/nvr/tls/internal.key#$W/tls/k#; s#/etc/nginx/nvr-trusted-proxies.conf#$W/proxies.conf#g; s#/mnt/nvr/rec/#$W/vol/rec/#; s#/opt/nvr/app/public#$R/app/public#; s#unix:/run/nvr/go2rtc.sock#unix:$W/g.sock#; s#include fastcgi_params;#include $W/fastcgi_params;#; /listen \[::\]/d; /http2 on/d" "$R/deploy/nginx/nvr.conf" > "$W/site.conf"
 cat > "$W/nginx.conf" <<EOC
 user root; pid $W/n.pid; error_log $W/err.log; events{}
 http { include /etc/nginx/mime.types; access_log off; client_body_temp_path $W/t1; proxy_temp_path $W/t2; fastcgi_temp_path $W/t3; uwsgi_temp_path $W/t4; scgi_temp_path $W/t5; include $W/site.conf; }

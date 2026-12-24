@@ -16,6 +16,8 @@ from . import __version__, discovery, onvif, rtsp
 from .g2api import G2Error, Go2rtc, Syncer
 from .onvif import OnvifClient, OnvifError
 from .patrol import PatrolRunner, parse_plan
+from .recorder import RecorderManager, parse_cfg
+from .db import Db
 from .go2rtc import InvalidCamera, build_rtsp_url
 from .storage import volume_ready
 
@@ -28,6 +30,9 @@ class Config:
         self.require_mount = os.environ.get("NVR_REQUIRE_MOUNT", "1") != "0"
         self.runtime_json = os.environ.get("NVR_RUNTIME_JSON", "/etc/nvr/runtime.json")
         self.go2rtc_sock = os.environ.get("NVR_GO2RTC_SOCKET", "/run/nvr/go2rtc.sock")
+        self.db_dsn = os.environ.get("NVR_DB", "")
+        self.rtsp_port = int(os.environ.get("NVR_RTSP_PORT", "8554"))
+        self.segment_s = max(2, min(600, int(os.environ.get("NVR_SEGMENT_SECONDS", "60"))))
 
     def allowed_subnets(self) -> list[str]:
         try:
@@ -79,8 +84,10 @@ def default_scanner(nets, progress):
 
 
 class Service:
-    def __init__(self, cfg: Config, scanner=default_scanner, g2: Go2rtc | None = None):
+    def __init__(self, cfg: Config, scanner=default_scanner, g2: Go2rtc | None = None, db: Db | None = None):
         self.cfg = cfg
+        self.db = db or (Db(cfg.db_dsn) if cfg.db_dsn else None)
+        self.rec = RecorderManager(self.db, cfg.storage_root, cfg.rtsp_port, cfg.segment_s, require_mount=cfg.require_mount) if self.db else None
         self.jobs = ScanJobs(scanner)
         self.g2 = g2 or Go2rtc(cfg.go2rtc_sock)
         self.syncer = Syncer(self.g2)
@@ -145,6 +152,8 @@ class Service:
             return 400, {"error": "liste invalide"}
         cams = [c for c in cams if isinstance(c, dict) and self.ip_allowed(str(c.get("ip", "")))]
         self.cams = {int(c["id"]): c for c in cams if isinstance(c.get("id"), int) and c.get("enabled", True)}
+        if self.rec:
+            self.rec.apply({cid: parse_cfg(c.get("record")) for cid, c in self.cams.items()})
         self.patrols.set_plans({cid: parse_plan(c.get("ptz_plan")) for cid, c in self.cams.items() if c.get("ptz_plan")})
         return 200, self.syncer.sync(cams)
 
@@ -217,6 +226,8 @@ class Service:
         try:
             if method == "GET" and path == "/health":
                 return self.health()
+            if method == "GET" and path == "/rec/status":
+                return 200, self.rec.status() if self.rec else {"error": "enregistrement non configuré (NVR_DB)"}
             if method == "POST" and path == "/scan":
                 return self.scan_start(body)
             if method == "GET" and path.startswith("/scan/"):

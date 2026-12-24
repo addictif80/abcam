@@ -1,0 +1,85 @@
+"""Schéma de test = les VRAIES migrations Laravel (aucune copie à maintenir : pas de dérive possible entre le PHP et le Python)."""
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+
+
+@pytest.fixture(scope="session")
+def schema_file(tmp_path_factory):
+    if not shutil.which("php") or not (ROOT / "app/vendor/autoload.php").is_file():
+        pytest.skip("php/vendor indisponibles : schéma Laravel non constructible")
+    f = tmp_path_factory.mktemp("schema") / "schema.sqlite"
+    f.touch()
+    env = {**os.environ, "DB_CONNECTION": "sqlite", "DB_DATABASE": str(f), "APP_ENV": "local", "SESSION_DRIVER": "file", "CACHE_STORE": "file"}
+    r = subprocess.run(["php", "artisan", "migrate", "--force", "--no-interaction"], cwd=ROOT / "app", env=env, capture_output=True, text=True)
+    assert r.returncode == 0, r.stdout + r.stderr
+    return f
+
+
+@pytest.fixture(scope="session")
+def mysql_ready():
+    """Essai contre un VRAI MariaDB si NVR_TEST_MYSQL=socket (le compte `nvr-core` y est créé avec les mêmes droits minimaux que install.sh)."""
+    sock = os.environ.get("NVR_TEST_MYSQL")
+    if not sock:
+        return None
+    env = {**os.environ, "DB_CONNECTION": "mariadb", "DB_SOCKET": sock, "DB_USERNAME": "root", "DB_PASSWORD": "", "DB_DATABASE": "nvr", "APP_ENV": "local", "SESSION_DRIVER": "file", "CACHE_STORE": "file"}
+    r = subprocess.run(["php", "artisan", "migrate:fresh", "--force", "--no-interaction"], cwd=ROOT / "app", env=env, capture_output=True, text=True)
+    assert r.returncode == 0, r.stdout + r.stderr
+    from nvr_core.db import Db
+    admin = Db(f"mysql:socket={sock},user=root,db=nvr")
+    admin.execute("CREATE USER IF NOT EXISTS 'nvr-core'@'localhost' IDENTIFIED BY 'testpw'")
+    for g in ("SELECT ON nvr.cameras", "SELECT ON nvr.settings", "SELECT, INSERT, UPDATE, DELETE ON nvr.segments", "SELECT, INSERT, UPDATE, DELETE ON nvr.events"):
+        admin.execute(f"GRANT {g} TO 'nvr-core'@'localhost'")
+    return sock, admin
+
+
+@pytest.fixture
+def db(schema_file, tmp_path, mysql_ready):
+    from nvr_core.db import Db
+    if mysql_ready:
+        sock, admin = mysql_ready
+        for t in ("bookmarks", "events", "segments", "cameras"):
+            admin.execute(f"DELETE FROM {t}")
+        for i, (n, ip) in enumerate((("Entrée", "192.168.1.21"), ("Jardin", "192.168.1.22")), 1):
+            admin.execute("INSERT INTO cameras (id, name, ip, credentials, created_at, updated_at) VALUES (?, ?, ?, 'x', NOW(), NOW())", (i, n, ip))
+        return Db(f"mysql:socket={sock},user=nvr-core,password=testpw,db=nvr")        # connexion à droits minimaux
+    f = tmp_path / "t.sqlite"
+    shutil.copy(schema_file, f)
+    d = Db(f"sqlite:{f}")
+    d.execute("INSERT INTO cameras (id, name, ip, credentials, created_at, updated_at) VALUES (1, 'Entrée', '192.168.1.21', 'x', datetime('now'), datetime('now'))")
+    d.execute("INSERT INTO cameras (id, name, ip, credentials, created_at, updated_at) VALUES (2, 'Jardin', '192.168.1.22', 'x', datetime('now'), datetime('now'))")
+    return d
+
+
+@pytest.fixture
+def stream_stack(tmp_path):
+    """Vraie fausse caméra (H.264) → vrai go2rtc qui la republie en RTSP local (comme en production). Ignoré sans binaire go2rtc."""
+    import time
+    from nvr_core.go2rtc import render_config
+    binp = os.environ.get("NVR_GO2RTC_BIN")
+    if not (binp and Path(binp).is_file() and shutil.which("ffmpeg")):
+        pytest.skip("go2rtc/ffmpeg indisponibles")
+    cam = subprocess.Popen([str(ROOT / "tools/fake_camera.py"), "--go2rtc", binp, "--port", "8584", "--workdir", str(tmp_path / "cam")], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    sock = tmp_path / "g.sock"
+    cfg = render_config({"cam1_main": "rtsp://127.0.0.1:8584/stream1", "cam2_main": "rtsp://127.0.0.1:8584/stream1"}, str(sock), ["127.0.0.1"], webrtc_port=18757, rtsp_listen="127.0.0.1:18756")
+    g = subprocess.Popen([binp, "-config", cfg], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, cwd=tmp_path)
+    for _ in range(100):
+        if sock.exists():
+            break
+        time.sleep(0.1)
+    time.sleep(1.5)
+    yield 18756
+    for p in (g, cam):
+        p.terminate()
+    for p in (g, cam):
+        try:
+            p.wait(5)
+        except subprocess.TimeoutExpired:
+            p.kill()

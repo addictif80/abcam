@@ -147,6 +147,15 @@ runuser -u nvr-web -- php "$APP/artisan" migrate --force --no-interaction
 runuser -u nvr-web -- php "$APP/artisan" config:cache
 runuser -u nvr-web -- php "$APP/artisan" route:cache
 
+# nvr-core (enregistrement) : compte MariaDB distinct, authentification par utilisateur système, droits MINIMAUX.
+mariadb -e "CREATE USER IF NOT EXISTS 'nvr-core'@'localhost' IDENTIFIED VIA unix_socket;
+REVOKE ALL PRIVILEGES, GRANT OPTION FROM 'nvr-core'@'localhost';
+GRANT SELECT ON nvr.cameras TO 'nvr-core'@'localhost';
+GRANT SELECT ON nvr.settings TO 'nvr-core'@'localhost';
+GRANT SELECT, INSERT, UPDATE, DELETE ON nvr.segments TO 'nvr-core'@'localhost';
+GRANT SELECT, INSERT, UPDATE, DELETE ON nvr.events TO 'nvr-core'@'localhost';
+FLUSH PRIVILEGES;"
+
 # --- PHP-FPM, Nginx, TLS interne --------------------------------------------------
 log "PHP-FPM / Nginx"
 install -m 0644 "$SRC/deploy/php/nvr.pool.conf" /etc/php/8.4/fpm/pool.d/nvr.conf
@@ -196,7 +205,7 @@ fi
 # --- Services -------------------------------------------------------------------------
 log "Services systemd"
 [ ! -f /etc/nvr/runtime.json ] || chgrp nvr-secrets /etc/nvr/runtime.json   # lisible par nvr-core (sous-réseaux autorisés)
-printf 'NVR_STORAGE_ROOT=%s\nNVR_REQUIRE_MOUNT=%s\n' "$STORAGE" "$REQUIRE_MOUNT" > /etc/nvr/core.env; chown root:nvr-core /etc/nvr/core.env; chmod 0640 /etc/nvr/core.env
+printf 'NVR_STORAGE_ROOT=%s\nNVR_REQUIRE_MOUNT=%s\nNVR_DB=mysql:socket=/run/mysqld/mysqld.sock,user=nvr-core,db=nvr\nNVR_RTSP_PORT=8554\n' "$STORAGE" "$REQUIRE_MOUNT" > /etc/nvr/core.env; chown root:nvr-core /etc/nvr/core.env; chmod 0640 /etc/nvr/core.env
 # Config go2rtc régénérée à chaque installation : aucun secret dedans (les flux caméras sont créés à chaud par nvr-core via le
 # socket Unix) et passée EN LIGNE à go2rtc par un lanceur, pour qu'il ne puisse jamais écrire d'identifiants dans un fichier.
 install -d -m 0755 /usr/local/lib/nvr

@@ -3,7 +3,8 @@
    sur 443 (WebSocket via Nginx). Signalisation : WebSocket /_s/ws?src=camN_(main|sub), contrôlée par auth_request. */
 (function () {
   const RTC_FAIL_KEY = 'nvr.rtcFailUntil';
-  const RTC_TIMEOUT_MS = 5000;
+  const SIGNAL_TIMEOUT_MS = 12000; // réponse du serveur (inclut l'ouverture du flux caméra à froid : plusieurs secondes possibles)
+  const ICE_TIMEOUT_MS = 6000;     // après la réponse : le média doit s'établir (sinon le réseau n'atteint pas le port 8555)
   const CODECS = ['avc1.640029', 'avc1.64002A', 'avc1.640033', 'hvc1.1.6.L153.B0', 'mp4a.40.2', 'mp4a.40.5', 'flac', 'opus'];
   const MS = window.ManagedMediaSource || window.MediaSource;
 
@@ -51,37 +52,47 @@
       const pc = new RTCPeerConnection({ iceServers: [] });
       const ws = new WebSocket(wsUrl(this.src));
       this.pc = pc; this.ws = ws;
-      let connected = false;
-      pc.addTransceiver('video', { direction: 'recvonly' });
-      const failRtc = (why) => {
-        if (this.stopped || connected) { if (connected) this._scheduleRetry(why); return; }
-        sessionStorage.setItem(RTC_FAIL_KEY, String(Date.now() + 5 * 60 * 1000)); // pas de WebRTC pendant 5 min : repli direct
-        this._cleanup(); this._startMse();
+      let connected = false, answered = false;
+      // Repli en MSE. On ne mémorise « WebRTC impossible » (5 min) que si la signalisation a abouti mais que le média n'a pas pu s'établir :
+      // c'est le signe d'un réseau qui n'atteint pas le port média. Un simple retard de démarrage ou une erreur de signalisation n'interdit rien.
+      const failRtc = (why, blame) => {
+        if (this.stopped) return;
+        if (connected) { this._scheduleRetry(why); return; }
+        if (blame) sessionStorage.setItem(RTC_FAIL_KEY, String(Date.now() + 5 * 60 * 1000));
+        this._cleanup(); this._startMse(why);
       };
-      this._rtcTimer = setTimeout(() => failRtc('délai dépassé'), RTC_TIMEOUT_MS);
+      this._rtcTimer = setTimeout(() => failRtc('pas de réponse du serveur en ' + SIGNAL_TIMEOUT_MS / 1000 + ' s', false), SIGNAL_TIMEOUT_MS);
+      pc.addTransceiver('video', { direction: 'recvonly' });
       pc.ontrack = (e) => { this.video.srcObject = e.streams[0]; this.video.play().catch(() => {}); };
       pc.onicecandidate = (e) => { if (e.candidate && ws.readyState === 1) ws.send(JSON.stringify({ type: 'webrtc/candidate', value: e.candidate.candidate })); };
       pc.onconnectionstatechange = () => {
         if (pc.connectionState === 'connected') { connected = true; clearTimeout(this._rtcTimer); this.attempt = 0; this._state('webrtc'); this._watchFrozen(); }
-        else if (pc.connectionState === 'failed' || pc.connectionState === 'closed' || (pc.connectionState === 'disconnected' && connected)) failRtc('connexion perdue');
+        else if (pc.connectionState === 'failed') failRtc('média injoignable (port 8555 inaccessible depuis ce réseau)', true);
+        else if (pc.connectionState === 'closed' || (pc.connectionState === 'disconnected' && connected)) failRtc('connexion perdue', false);
       };
       ws.onopen = async () => {
-        try { const o = await pc.createOffer(); await pc.setLocalDescription(o); ws.send(JSON.stringify({ type: 'webrtc/offer', value: o.sdp })); } catch (e) { failRtc('offre refusée'); }
+        try { const o = await pc.createOffer(); await pc.setLocalDescription(o); ws.send(JSON.stringify({ type: 'webrtc/offer', value: o.sdp })); } catch (e) { failRtc('offre refusée par le navigateur', false); }
       };
       ws.onmessage = async (m) => {
         let d; try { d = JSON.parse(m.data); } catch (e) { return; }
         try {
-          if (d.type === 'webrtc/answer') await pc.setRemoteDescription({ type: 'answer', sdp: d.value });
-          else if (d.type === 'webrtc/candidate') await pc.addIceCandidate({ candidate: d.value, sdpMid: '0' });
-          else if (d.type === 'error') failRtc('erreur serveur');
+          if (d.type === 'webrtc/answer') {
+            await pc.setRemoteDescription({ type: 'answer', sdp: d.value });
+            if (!answered) {
+              answered = true; clearTimeout(this._rtcTimer);
+              this._rtcTimer = setTimeout(() => failRtc('média non établi en ' + ICE_TIMEOUT_MS / 1000 + ' s (port 8555 inaccessible depuis ce réseau)', true), ICE_TIMEOUT_MS);
+            }
+          } else if (d.type === 'webrtc/candidate') await pc.addIceCandidate({ candidate: d.value, sdpMid: '0' });
+          else if (d.type === 'error') failRtc('erreur du serveur : ' + String(d.value || '').slice(0, 60), false);
         } catch (e) { /* candidat tardif ou invalide : ignoré */ }
       };
-      ws.onclose = () => failRtc('signalisation fermée');
-      ws.onerror = () => failRtc('signalisation en erreur');
+      ws.onclose = () => failRtc('signalisation fermée avant la réponse (session ou droits ?)', false);
+      ws.onerror = () => failRtc('signalisation en erreur', false);
     }
 
     // --- MSE ------------------------------------------------------------------------------------------
-    _startMse() {
+    _startMse(why) {
+      this._why = why || (rtcAllowed() ? '' : 'WebRTC indisponible depuis ce réseau (mémorisé 5 min)');
       if (!MS) { this._scheduleRetry('MSE indisponible'); return; }
       const ms = new MS(); const v = this.video;
       this.ms = ms; this.queue = [];
@@ -106,7 +117,7 @@
         }
         gotData = true; clearTimeout(guard);
         this.queue.push(m.data); pump();
-        if (this.mode !== 'mse') { this._state('mse'); this._watchFrozen(); v.play().catch(() => {}); }
+        if (this.mode !== 'mse') { this._state('mse', this._why); this._watchFrozen(); v.play().catch(() => {}); }
       };
       ws.onclose = () => { clearTimeout(guard); this._scheduleRetry('flux fermé'); };
       ws.onerror = () => { clearTimeout(guard); this._scheduleRetry('flux en erreur'); };

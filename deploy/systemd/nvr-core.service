@@ -22,9 +22,11 @@ ProtectControlGroups=yes
 RestrictSUIDSGID=yes
 RestrictNamespaces=yes
 LockPersonality=yes
-MemoryDenyWriteExecute=yes
 SystemCallArchitectures=native
-ReadWritePaths=/mnt/nvr /var/lib/nvr/go2rtc /run/nvr
+# « - » : le service démarre même si /mnt/nvr n'est pas monté (le garde-fou du volume empêche alors toute écriture).
+ReadWritePaths=-/mnt/nvr /var/lib/nvr/go2rtc /run/nvr
+# FFmpeg (enregistrement) est un processus enfant : l'interdiction d'exécuter de la mémoire inscriptible est levée pour ce service seul.
+MemoryDenyWriteExecute=no
 CapabilityBoundingSet=
 SystemCallFilter=@system-service
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
