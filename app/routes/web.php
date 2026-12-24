@@ -4,7 +4,13 @@ use App\Http\Controllers\SetupController;
 use App\Http\Middleware\EnsureInstalled;
 use Illuminate\Support\Facades\Route;
 
-Route::get('/healthz', fn () => response()->json(['ok' => true]));
+// Santé : sans session, sans cookie, sans accès base (appelée en boucle par les sondes).
+Route::get('/healthz', fn () => response()->json(['ok' => true]))->withoutMiddleware([
+    \Illuminate\Session\Middleware\StartSession::class,
+    \Illuminate\Cookie\Middleware\AddQueuedCookiesToResponse::class,
+    \Illuminate\View\Middleware\ShareErrorsFromSession::class,
+    \Illuminate\Foundation\Http\Middleware\PreventRequestForgery::class,
+]);
 
 // Sous-requête d'autorisation de Nginx (auth_request) pour les flux go2rtc. Phase 0 : refuse tout.
 // Phase 1 : session valide + droit sur la caméra demandée. Inaccessible de l'extérieur (location `internal`).

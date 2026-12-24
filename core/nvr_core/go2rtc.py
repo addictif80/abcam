@@ -57,6 +57,7 @@ def render_config(streams: dict[str, str], unix_socket: str, candidates: list[st
         ipaddress.ip_address(c)  # lève ValueError si invalide
     cfg = {
         "api": {
+            "listen": "",  # OBLIGATOIRE : sans cela go2rtc ouvre quand même l'API TCP sur 0.0.0.0:1984
             "unix_listen": unix_socket,
             "allow_paths": ALLOWED_API_PATHS,
             "origin": "",

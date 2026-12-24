@@ -43,6 +43,12 @@ def test_flux_fausse_camera_via_go2rtc(tmp_path):
     g = subprocess.Popen([BIN, "-config", str(cfgp)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
         assert wait_for(lambda: sock.exists()), "socket go2rtc absente"
+        # L'API TCP ne doit PAS exister (seul le socket Unix) : ni 1984 par défaut, ni sur une autre interface.
+        import socket
+        for host in ("127.0.0.1",):
+            with socket.socket() as c:
+                c.settimeout(1)
+                assert c.connect_ex((host, 1984)) != 0, "l'API TCP go2rtc est joignable sur le port 1984"
         # Liste blanche : /api/streams répond, /api/config (qui permettrait de modifier la config) non.
         code, body = api(sock, "/api/streams")
         assert code == 200 and "cam1_main" in json.loads(body)

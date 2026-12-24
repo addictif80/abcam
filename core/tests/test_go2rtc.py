@@ -59,3 +59,8 @@ def test_ip_documentation_refusee():
     from nvr_core.go2rtc import InvalidCamera as IC, build_rtsp_url as b
     with _p.raises(IC):
         b("203.0.113.9", 554, "stream1", "u", "p")
+
+
+def test_api_tcp_desactivee():
+    cfg = yaml.safe_load(render_config({}, "/run/nvr/g.sock", []))
+    assert cfg["api"]["listen"] == ""

@@ -46,7 +46,7 @@ fi
 install -d -m 0750 -o root -g root /etc/nvr/tls
 install -d -m 0755 /opt/nvr
 install -d -m 0750 -o nvr-web -g nvr-web /var/lib/nvr/pending /var/lib/nvr/setup
-install -d -m 0750 -o nvr-core -g nvr-go2rtc /var/lib/nvr/go2rtc
+install -d -m 0750 -o nvr-core -g nvr-stream /var/lib/nvr/go2rtc
 chgrp nvr-web /var/lib/nvr; chmod 0751 /var/lib/nvr
 
 # --- Code ---------------------------------------------------------------------
@@ -176,13 +176,18 @@ fi
 # --- Services -------------------------------------------------------------------------
 log "Services systemd"
 printf 'NVR_STORAGE_ROOT=%s\nNVR_REQUIRE_MOUNT=%s\n' "$STORAGE" "$REQUIRE_MOUNT" > /etc/nvr/core.env; chown root:nvr-core /etc/nvr/core.env; chmod 0640 /etc/nvr/core.env
-[ -f /var/lib/nvr/go2rtc/go2rtc.yaml ] || {
-  /opt/nvr/venv/bin/python -m nvr_core --init-go2rtc /var/lib/nvr/go2rtc/go2rtc.yaml
-  chown nvr-core:nvr-go2rtc /var/lib/nvr/go2rtc/go2rtc.yaml; chmod 0640 /var/lib/nvr/go2rtc/go2rtc.yaml
-}
+# Config go2rtc régénérée à chaque installation : elle ne contient aucun secret (les flux caméras sont poussés à chaud
+# par nvr-core via le socket Unix, jamais écrits sur disque). Groupe nvr-stream = groupe du service go2rtc.
+/opt/nvr/venv/bin/python -m nvr_core --init-go2rtc /var/lib/nvr/go2rtc/go2rtc.yaml.new
+chown nvr-core:nvr-stream /var/lib/nvr/go2rtc /var/lib/nvr/go2rtc/go2rtc.yaml.new
+chmod 0750 /var/lib/nvr/go2rtc; chmod 0640 /var/lib/nvr/go2rtc/go2rtc.yaml.new
+GO2RTC_CHANGED=0
+cmp -s /var/lib/nvr/go2rtc/go2rtc.yaml.new /var/lib/nvr/go2rtc/go2rtc.yaml 2>/dev/null || GO2RTC_CHANGED=1
+mv /var/lib/nvr/go2rtc/go2rtc.yaml.new /var/lib/nvr/go2rtc/go2rtc.yaml
 for f in "$SRC"/deploy/systemd/*; do install -m 0644 "$f" /etc/systemd/system/; done
 systemctl daemon-reload
 systemctl enable --now go2rtc nvr-core nvr-queue nvr-scheduler.timer nvr-apply.path >/dev/null
+[ "$GO2RTC_CHANGED" = 0 ] || systemctl restart go2rtc
 
 # --- Pare-feu, fail2ban -----------------------------------------------------------------
 log "nftables / fail2ban"

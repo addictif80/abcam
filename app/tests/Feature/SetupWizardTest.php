@@ -72,3 +72,9 @@ it('ne plante pas si le jeton ne peut pas être supprimé', function () {
     chmod(dirname($this->tokenFile), 0755);
     $r->assertRedirect('/');
 })->skip(fn () => function_exists('posix_geteuid') && posix_geteuid() === 0, 'root ignore les droits de dossier');
+
+it('healthz ne pose aucun cookie ni session', function () {
+    $r = $this->get('/healthz');
+    $r->assertOk();
+    expect($r->headers->getCookies())->toBeEmpty();
+});
