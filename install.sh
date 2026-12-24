@@ -130,6 +130,7 @@ fi
 # Variables ajoutées/corrigées après coup : appliquées aussi aux installations existantes.
 set_env() { if grep -q "^$1=" /etc/nvr/app.env; then sed -i "s#^$1=.*#$1=$2#" /etc/nvr/app.env; else echo "$1=$2" >> /etc/nvr/app.env; fi; }
 set_env NVR_SETUP_TOKEN_FILE /var/lib/nvr/setup/setup.token
+set_env NVR_CORE_SOCKET /run/nvr-core/core.sock
 ln -sfn /etc/nvr/app.env "$APP/.env"
 if ! grep -q '^APP_KEY=base64' /etc/nvr/app.env; then
   key="base64:$(openssl rand -base64 32)"

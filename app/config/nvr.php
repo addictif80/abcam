@@ -16,5 +16,5 @@ return [
     'storage_marker' => '.nvr-volume',
 
     // Socket du service nvr-core (Python).
-    'core_socket' => env('NVR_CORE_SOCKET', '/run/nvr/core.sock'),
+    'core_socket' => env('NVR_CORE_SOCKET', '/run/nvr-core/core.sock'),
 ];
