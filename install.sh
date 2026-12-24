@@ -156,10 +156,21 @@ if [ ! -f /etc/nvr/tls/internal.crt ]; then
 fi
 [ -f /etc/nginx/nvr-trusted-proxies.conf ] || echo "# aucun proxy de confiance : renseigné par l'assistant d'installation" > /etc/nginx/nvr-trusted-proxies.conf
 rm -f /etc/nginx/sites-enabled/default
+# Un « reload » de Nginx peut être REFUSÉ en silence (ex. clé d'une zone limit_req modifiée) tout en renvoyant succès :
+# on redémarre donc quand la configuration change, et on contrôle ensuite le journal.
+NGX_CHANGED=0
+cmp -s "$SRC/deploy/nginx/nvr.conf" /etc/nginx/conf.d/nvr.conf 2>/dev/null || NGX_CHANGED=1
 install -m 0644 "$SRC/deploy/nginx/nvr.conf" /etc/nginx/conf.d/nvr.conf
 nginx -t
 systemctl enable --now php8.4-fpm nginx >/dev/null
-systemctl reload php8.4-fpm; systemctl reload nginx
+systemctl reload php8.4-fpm
+if [ "$NGX_CHANGED" = 1 ]; then systemctl restart nginx; else systemctl reload nginx; fi
+sleep 1
+if journalctl -u nginx --since "-20s" --no-pager 2>/dev/null | grep -q "\[emerg\]" || tail -n 3 /var/log/nginx/error.log 2>/dev/null | grep -q "\[emerg\]"; then
+  warn "Nginx a signalé une erreur au rechargement : voir /var/log/nginx/error.log"
+fi
+code="$(curl -ks -o /dev/null -w '%{http_code}' https://localhost/healthz || true)"
+[ "$code" = 200 ] || die "Nginx ne répond pas correctement (/healthz = $code)"
 
 # --- Stockage -----------------------------------------------------------------------
 # NVR_REQUIRE_MOUNT=0 : un seul disque, /mnt/nvr est un simple dossier (le témoin suffit). Défaut : montage exigé.
