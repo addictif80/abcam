@@ -56,9 +56,6 @@ it('dépose une demande validable pour l\'assistant root', function () {
     expect($req['domain'])->toBe('cam.exemple.fr')->and($req['trusted_proxies'])->toBe(['192.168.1.2', '192.168.1.3']);
 });
 
-it('refuse l\'accès aux flux tant que les droits ne sont pas implémentés', function () {
-    $this->get('/internal/auth/stream')->assertForbidden();
-});
 
 it('n\'accepte jamais un jeton brûlé (zéros)', function () {
     file_put_contents($this->tokenFile, str_repeat('0', 64));

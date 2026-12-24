@@ -70,8 +70,8 @@ Navigateur / PWA ──443──► Nginx ──► PHP-FPM (Laravel)           
 
 Choix structurants :
 - **Laravel** = UI, API, comptes, droits, préférences, file de notifications. **Python** =
-  tout ce qui touche au temps réel, aux caméras et au disque. Les secrets caméras sont déchiffrés
-  uniquement par `nvr-core` ; Laravel ne les voit jamais (même pas pour l'aperçu du scan).
+  tout ce qui touche au temps réel, aux caméras et au disque. Les identifiants caméras sont saisis dans le navigateur : Laravel les reçoit **une fois**, les chiffre (AES-GCM, AAD par caméra) et ne les renvoie jamais ;
+  `nvr-core` les déchiffre pour construire les sources go2rtc (correction : Laravel les voit à la saisie, ce que le plan initial omettait).
 - **go2rtc ne reçoit que des sources construites par nvr-core** (`rtsp://user:pass@ip:554/stream1`),
   poussées via son API locale ; schémas `exec:`, `ffmpeg:`, `http:` etc. jamais générés. Nginx n'expose
   que `GET /api/ws?src=` et `POST /api/webrtc?src=` avec `src` validé par regex `^cam[0-9]+_(main|sub)$`

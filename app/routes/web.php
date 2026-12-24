@@ -15,8 +15,7 @@ Route::get('/healthz', fn () => response()->json(['ok' => true]))->withoutMiddle
 ]);
 
 // Sous-requête d'autorisation de Nginx (auth_request) pour les flux go2rtc. Inaccessible de l'extérieur (location `internal`).
-// Refuse tout tant que les droits par caméra ne sont pas implémentés (prochain lot) : jamais de flux sans décision explicite.
-Route::get('/internal/auth/stream', fn () => response('', 403));
+Route::get('/internal/auth/stream', \App\Http\Controllers\StreamAuthController::class);
 
 Route::middleware([EnsureInstalled::class])->group(function () {
     Route::get('/installation', [SetupController::class, 'show']);

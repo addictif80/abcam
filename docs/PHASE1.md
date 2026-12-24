@@ -16,3 +16,12 @@ Sur la VM : migration, commande `nvr-admin`, cookies via NPM (https), limites de
 
 ## Limite à connaître
 Le **fail2ban de la VM ne peut pas bannir les visiteurs du panel** : leurs connexions arrivent toutes de NPM. La protection contre le brute-force est donc applicative (limites ci-dessus). Un bannissement efficace se fait côté NPM/pare-feu amont.
+
+## Lot 2a : caméras, droits, contrôle d'accès aux flux
+- Tables `cameras` (identifiants chiffrés, jamais exposés) et `camera_user` (voir / PTZ / export par caméra). `CameraAccess::can()` : refus par défaut, admin = tout, « viewer » = lecture seule quoi que contienne la table.
+- `auth_request` réel (`/internal/auth/stream`) : 401 sans session, 403 sans droit, 204 sinon ; refuse une origine différente du domaine du panel (WebSocket inter-sites) ; audit des refus.
+- Nginx : le nom du flux vient d'une variable unique `$nvr_stream_src` (premier `src=camN_main|sub` valide), utilisée à la fois pour l'autorisation ET pour l'appel à go2rtc.
+
+## Vérifié (Nginx + PHP-FPM + go2rtc + fausse caméra réels, essai manuel, non automatisé)
+anonyme 401 ; viewer sans droit 403 ; admin 101 (WebSocket) ; origine étrangère 403 ; caméra inexistante 403 ; `src` invalide 404 ; `src` doublé : l'autorisation et le proxy portent sur le même flux.
+Cet essai a révélé deux défauts avant livraison : le nom du flux n'arrivait pas à la sous-requête d'autorisation (tout refusé, y compris l'admin), puis un écart possible entre le flux autorisé et le flux servi avec deux paramètres `src`.
