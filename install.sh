@@ -38,6 +38,11 @@ usermod -aG nvr-secrets nvr-web; usermod -aG nvr-secrets,nvr-stream nvr-core; us
 
 install -d -m 0750 -o root -g nvr-secrets /etc/nvr /etc/nvr/secrets
 install -d -m 0750 -o root -g nvr-secrets /etc/nvr/secrets/keys
+# Clé de chiffrement créée ici (root) : le processus web ne fait que la lire, jamais ne l'écrit. Jamais remplacée.
+if [ ! -f /etc/nvr/secrets/keys/k1.key ]; then
+  (umask 077; head -c 32 /dev/urandom > /etc/nvr/secrets/keys/k1.key)
+  chown root:nvr-secrets /etc/nvr/secrets/keys/k1.key; chmod 0640 /etc/nvr/secrets/keys/k1.key
+fi
 install -d -m 0750 -o root -g root /etc/nvr/tls
 install -d -m 0755 /opt/nvr
 install -d -m 0750 -o nvr-web -g nvr-web /var/lib/nvr/pending
