@@ -29,6 +29,17 @@ Route::middleware([EnsureInstalled::class])->group(function () {
 
     Route::middleware([RequireAuth::class])->group(function () {
         Route::get('/', fn () => view('home'));
+
+        Route::middleware('role:admin')->prefix('cameras')->controller(\App\Http\Controllers\CameraController::class)->group(function () {
+            Route::get('/', 'index');
+            Route::post('/scan', 'scanStart')->middleware('throttle:10,1');
+            Route::get('/scan/{id}', 'scanGet');
+            Route::post('/probe', 'probe')->middleware('throttle:60,1');
+            Route::post('/snapshot', 'snapshot')->middleware('throttle:30,1');
+            Route::post('/', 'store')->middleware('throttle:20,1');
+            Route::post('/{camera}/supprimer', 'destroy');
+            Route::post('/{camera}/ip', 'updateIp');
+        });
         Route::post('/deconnexion', [AuthController::class, 'logout']);
     });
 });

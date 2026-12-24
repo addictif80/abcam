@@ -7,6 +7,7 @@ import ipaddress
 import json
 import os
 import re
+import shutil
 import sys
 import tempfile
 from pathlib import Path
@@ -69,6 +70,10 @@ def apply(request_file: Path, nginx_conf: Path, runtime_json: Path, reload_cmd: 
     data = validate(json.loads(request_file.read_text()))
     _atomic_write(nginx_conf, render_nginx_trusted(data["trusted_proxies"]), 0o644)
     _atomic_write(runtime_json, json.dumps(data, indent=2), 0o640)
+    try:  # lisible par nvr-core et nvr-web (groupe des secrets), pas par les autres
+        shutil.chown(runtime_json, group="nvr-secrets")
+    except (LookupError, PermissionError, OSError):
+        pass
     request_file.unlink()
     if reload_cmd:
         import subprocess

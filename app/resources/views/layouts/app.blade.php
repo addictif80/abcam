@@ -4,6 +4,7 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <meta name="robots" content="noindex">
+    <meta name="csrf-token" content="{{ csrf_token() }}">
     <meta name="color-scheme" content="dark">
     <title>@yield('title', 'NVR')</title>
     <style>
@@ -18,6 +19,18 @@
         button.link{background:none;border:0;color:var(--mut);width:auto;margin:0;padding:.4rem}
         .err{color:var(--err);margin:.4rem 0 0}
         .muted{color:var(--mut)}
+        .card{background:var(--card);border:1px solid var(--line);border-radius:.8rem;padding:.8rem;margin:.6rem 0}
+        .row{display:flex;gap:.6rem;align-items:center;flex-wrap:wrap}
+        .row>*{flex:1 1 auto;width:auto}
+        .badge{display:inline-block;font-size:.75rem;padding:.1rem .5rem;border-radius:1rem;border:1px solid var(--line);color:var(--mut)}
+        .badge.ok{color:#7ee0a0;border-color:#2d6b45}.badge.warn{color:#ffd37a;border-color:#7a5c1e}.badge.bad{color:var(--err);border-color:#7a2d2d}
+        button.sec{background:var(--card);border:1px solid var(--line)}
+        button.sm{width:auto;margin:0;padding:.4rem .8rem;font-size:.9rem}
+        progress{width:100%}
+        img.snap{max-width:100%;border-radius:.5rem;margin-top:.5rem}
+        nav.tabs{position:fixed;bottom:0;left:0;right:0;display:flex;background:var(--card);border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom)}
+        nav.tabs a{flex:1;text-align:center;padding:.8rem 0;color:var(--mut);text-decoration:none}
+        nav.tabs a.on{color:var(--txt);font-weight:600}
         header.bar{display:flex;justify-content:space-between;align-items:center;padding:.6rem 1rem;border-bottom:1px solid var(--line)}
         header.bar form{margin:0}
     </style>
@@ -25,5 +38,6 @@
 <body>
 @yield('bar')
 <main>@yield('content')</main>
+@stack('scripts')
 </body>
 </html>

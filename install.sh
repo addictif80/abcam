@@ -163,7 +163,8 @@ cmp -s "$SRC/deploy/nginx/nvr.conf" /etc/nginx/conf.d/nvr.conf 2>/dev/null || NG
 install -m 0644 "$SRC/deploy/nginx/nvr.conf" /etc/nginx/conf.d/nvr.conf
 nginx -t
 systemctl enable --now php8.4-fpm nginx >/dev/null
-systemctl reload php8.4-fpm
+# restart (et non reload) : nvr-web vient peut-être de rejoindre le groupe nvr-core (accès au socket de nvr-core)
+systemctl restart php8.4-fpm
 if [ "$NGX_CHANGED" = 1 ]; then systemctl restart nginx; else systemctl reload nginx; fi
 sleep 1
 if journalctl -u nginx --since "-20s" --no-pager 2>/dev/null | grep -q "\[emerg\]" || tail -n 3 /var/log/nginx/error.log 2>/dev/null | grep -q "\[emerg\]"; then
@@ -192,6 +193,7 @@ fi
 
 # --- Services -------------------------------------------------------------------------
 log "Services systemd"
+[ ! -f /etc/nvr/runtime.json ] || chgrp nvr-secrets /etc/nvr/runtime.json   # lisible par nvr-core (sous-réseaux autorisés)
 printf 'NVR_STORAGE_ROOT=%s\nNVR_REQUIRE_MOUNT=%s\n' "$STORAGE" "$REQUIRE_MOUNT" > /etc/nvr/core.env; chown root:nvr-core /etc/nvr/core.env; chmod 0640 /etc/nvr/core.env
 # Config go2rtc régénérée à chaque installation : aucun secret dedans (les flux caméras sont créés à chaud par nvr-core via le
 # socket Unix) et passée EN LIGNE à go2rtc par un lanceur, pour qu'il ne puisse jamais écrire d'identifiants dans un fichier.

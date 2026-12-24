@@ -8,5 +8,6 @@
 @endsection
 @section('content')
     <h1>Direct</h1>
-    <p class="muted">Aucune caméra pour l'instant. L'ajout de caméras arrive dans le prochain lot de la phase 1.</p>
+    <p class="muted">La grille en direct arrive dans le prochain lot.</p>
+    @if(auth()->user()->isAdmin())<p><a href="/cameras">Gérer les caméras</a></p>@endif
 @endsection

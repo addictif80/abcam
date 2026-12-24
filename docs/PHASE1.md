@@ -25,3 +25,17 @@ Le **fail2ban de la VM ne peut pas bannir les visiteurs du panel** : leurs conne
 ## Vérifié (Nginx + PHP-FPM + go2rtc + fausse caméra réels, essai manuel, non automatisé)
 anonyme 401 ; viewer sans droit 403 ; admin 101 (WebSocket) ; origine étrangère 403 ; caméra inexistante 403 ; `src` invalide 404 ; `src` doublé : l'autorisation et le proxy portent sur le même flux.
 Cet essai a révélé deux défauts avant livraison : le nom du flux n'arrivait pas à la sous-requête d'autorisation (tout refusé, y compris l'admin), puis un écart possible entre le flux autorisé et le flux servi avec deux paramètres `src`.
+
+## Lot 2b : découverte et ajout des caméras
+
+### Fait
+- `nvr-core` (Python) : WS-Discovery ONVIF, balayage TCP 554/2020 limité aux sous-réseaux privés autorisés par l'admin (revalidés dans le service, 4096 adresses max par recherche), MAC par la table ARP, sonde RTSP DESCRIBE (Digest) et ONVIF GetDeviceInformation (WS-Security). **Une seule tentative** par chemin et avec les seuls identifiants saisis : aucun essai de mots de passe. XML hostile (entités, DTD) ignoré (defusedxml).
+- Synchronisation go2rtc : les flux sont créés à chaud via le socket Unix ; go2rtc est lancé avec une configuration **en ligne** donc il ne peut écrire aucun identifiant dans un fichier (testé). go2rtc refuse déjà les sources `exec:` par l'API ; on n'accepte de toute façon que `rtsp://` + IP privée.
+- Laravel (admin seulement) : recherche, liste IP / MAC / modèle / « déjà ajoutée » / « adresse modifiée », identifiants communs, détection des flux, aperçu, ajout en lot et manuel, suppression, mise à jour d'adresse. Synchronisation immédiate + `nvr:sync-cameras` chaque minute (survit aux redémarrages de go2rtc).
+- Suivi d'adresse : détecté par MAC lors d'une recherche, appliqué **sur confirmation** de l'admin (pas de mise à jour automatique silencieuse).
+
+### Vérifié
+pytest 61 (dont go2rtc réel : ajout / modification / suppression / redémarrage / aucun identifiant sur disque / sources dangereuses refusées / instantané depuis une fausse caméra) ; Pest 77 (droits admin, validation, chiffrement, journal sans secret).
+
+### Non vérifié (à tester avec vos caméras)
+Réponses réelles des Tapo (WS-Discovery, chemins `stream1`/`stream2`, Digest RTSP, ONVIF port 2020 avec le compte caméra), multicast dans le conteneur, rendu mobile de la page, unité `nvr-core` sous durcissement systemd.
