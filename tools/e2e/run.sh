@@ -6,31 +6,36 @@ R="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 : "${NVR_GO2RTC_BIN:?}"; : "${NVR_PY:?}"
 W="$(mktemp -d)"; export W
 FPM_BIN="$(ls /usr/sbin/php-fpm* | head -1)"
-cleanup() { nginx -s stop -c "$W/nginx.conf" >/dev/null 2>&1 || true; [ -f "$W/fpm.pid" ] && kill "$(cat "$W/fpm.pid")" 2>/dev/null || true; kill $(jobs -p) 2>/dev/null || true; pkill -f "$W/" 2>/dev/null || true; }
+cleanup() { ip addr del 192.168.77.5/32 dev lo 2>/dev/null || true; ip addr del 192.168.77.6/32 dev lo 2>/dev/null || true; nginx -s stop -c "$W/nginx.conf" >/dev/null 2>&1 || true; [ -f "$W/fpm.pid" ] && kill "$(cat "$W/fpm.pid")" 2>/dev/null || true; kill $(jobs -p) 2>/dev/null || true; pkill -f "$W/" 2>/dev/null || true; }
 trap cleanup EXIT
 mkdir -p "$W/keys" "$W/tls" /run/php
+# Deux adresses PRIVÉES (RFC 1918) sur lo : le service nvr-core refuse (à raison) les caméras en 127.x
+ip addr add 192.168.77.5/32 dev lo; ip addr add 192.168.77.6/32 dev lo
+echo '{"scan_subnets": ["192.168.77.0/24"]}' > "$W/runtime.json"
 
 # Application (SQLite, sessions fichiers)
 cd "$R/app"
-export DB_CONNECTION=sqlite DB_DATABASE="$W/db.sqlite" SESSION_DRIVER=file CACHE_STORE=file APP_ENV=local NVR_KEY_DIR="$W/keys"
+export DB_CONNECTION=sqlite DB_DATABASE="$W/db.sqlite" SESSION_DRIVER=file CACHE_STORE=file APP_ENV=local NVR_KEY_DIR="$W/keys" NVR_CORE_SOCKET="$W/core.sock"
 touch "$W/db.sqlite"; php artisan migrate --force -q
 php -r 'require "vendor/autoload.php"; $app=require "bootstrap/app.php"; $app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();
 App\Support\Crypto::fromConfig()->ensureKey(); App\Support\Settings::set("setup_done","1"); App\Support\Settings::set("domain","localhost");
 foreach (["adm"=>"admin","vue"=>"viewer"] as $l=>$r) { $u=App\Models\User::create(["login"=>$l,"name"=>$l,"role"=>$r,"password"=>"un-mot-de-passe-long"]); $s=App\Support\Totp::generateSecret(); $u->setTotpSecret($s); file_put_contents(getenv("W")."/sec_$l",$s); }
-foreach ([["Entrée","192.168.1.21"],["Jardin","192.168.1.22"]] as [$n,$ip]) { App\Models\Camera::create(["name"=>$n,"ip"=>$ip,"credentials"=>"x"]); }'
+foreach ([["Entrée","192.168.77.5"],["Jardin","192.168.77.6"]] as [$n,$ip]) { $c=App\Models\Camera::create(["name"=>$n,"ip"=>$ip,"credentials"=>"x"]); $c->setCredentials("cam","secret"); }'
 
 # Fausse caméra + go2rtc (flux 1 et 2 pointent vers la fausse caméra)
-"$R/tools/fake_camera.py" --go2rtc "$NVR_GO2RTC_BIN" --port 8564 --workdir "$W/cam" >/dev/null 2>&1 &
+"$R/tools/fake_camera.py" --go2rtc "$NVR_GO2RTC_BIN" --host 0.0.0.0 --port 554 --workdir "$W/cam" >/dev/null 2>&1 &
+python3 "$R/tools/e2e/fake_onvif.py" 0.0.0.0 2020 "$W/onvif_state.json" >/dev/null 2>&1 &
 "$NVR_PY" - <<PY > "$W/g.json"
 import sys; sys.path.insert(0, "$R/core")
 from nvr_core.go2rtc import render_config
-s={}
-for i in (1,2):
-    s[f"cam{i}_main"]="rtsp://127.0.0.1:8564/stream1"; s[f"cam{i}_sub"]="rtsp://127.0.0.1:8564/stream2"
-print(render_config(s,"$W/g.sock",["127.0.0.1"],webrtc_port=18555,rtsp_listen="127.0.0.1:18554"))
+print(render_config({},"$W/g.sock",["127.0.0.1"],webrtc_port=18555,rtsp_listen="127.0.0.1:18554"))
 PY
 "$NVR_GO2RTC_BIN" -config "$(cat "$W/g.json")" >/dev/null 2>&1 &
 for _ in $(seq 50); do [ -S "$W/g.sock" ] && break; sleep 0.1; done; chmod 0777 "$W/g.sock"
+# nvr-core réel (socket Unix) + synchronisation des caméras comme en production
+(cd "$R/core" && NVR_CORE_SOCKET="$W/core.sock" NVR_RUNTIME_JSON="$W/runtime.json" NVR_GO2RTC_SOCKET="$W/g.sock" NVR_STORAGE_ROOT="$W" NVR_REQUIRE_MOUNT=0 "$NVR_PY" -m nvr_core >/dev/null 2>&1 &)
+for _ in $(seq 50); do [ -S "$W/core.sock" ] && break; sleep 0.1; done
+(cd "$R/app" && php artisan nvr:sync-cameras)
 
 # PHP-FPM + Nginx (configuration de production, chemins adaptés)
 cat > "$W/fpm.conf" <<EOC

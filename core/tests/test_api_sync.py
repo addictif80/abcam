@@ -169,3 +169,67 @@ def test_instantane_via_go2rtc(g2, tmp_path):
         assert api.names() == set()
     finally:
         cam.terminate()
+
+
+# --- PTZ via l'API du service -----------------------------------------------------------------------------------------
+from tests.fakes import FakePtzCamera  # noqa: E402
+
+
+def svc_with_cam(tmp_path, cam_port, **extra):
+    s = Service(cfg_for(tmp_path, subnets=("127.0.0.0/8",)), scanner=lambda n, p: [])
+    s.g2 = Go2rtc("/nonexistent"); s.syncer = Syncer(s.g2)
+    s.cams = {1: {"id": 1, "ip": "127.0.0.1", "onvif_port": cam_port, "username": "cam", "password": "secret", "enabled": True, **extra}}
+    return s
+
+
+def test_ptz_api_cycle(tmp_path):
+    c = FakePtzCamera()
+    try:
+        s = svc_with_cam(tmp_path, c.port)
+        assert s.dispatch("GET", "/ptz/1/caps", {})[1]["pan_tilt"] is True
+        assert s.dispatch("POST", "/ptz/1/move", {"pan": 0.5, "tilt": -0.2, "zoom": 0.1})[0] == 200
+        assert c.state["moves"][-1]["pan"] == 0.5
+        assert s.dispatch("POST", "/ptz/1/stop", {})[0] == 200 and c.state["stops"] == 1
+        code, r = s.dispatch("POST", "/ptz/1/preset", {"name": "Portail"})
+        assert code == 200 and s.dispatch("GET", "/ptz/1/presets", {})[1]["presets"] == [{"token": r["token"], "name": "Portail"}]
+        assert s.dispatch("POST", "/ptz/1/goto", {"token": r["token"], "speed": 0.4})[0] == 200 and c.state["goto"] == [r["token"]]
+        assert s.dispatch("POST", "/ptz/1/preset/delete", {"token": r["token"]})[0] == 200
+        assert s.dispatch("POST", "/ptz/1/sethome", {})[0] == 200 and s.dispatch("POST", "/ptz/1/home", {})[0] == 200
+        assert 1 in s.last_manual
+    finally:
+        c.close()
+
+
+def test_ptz_masque_ce_qui_n_est_pas_pris_en_charge(tmp_path):
+    c = FakePtzCamera(pan_tilt=False, zoom=True, max_presets=0, home=False)
+    try:
+        s = svc_with_cam(tmp_path, c.port)
+        assert s.dispatch("POST", "/ptz/1/move", {"pan": 1, "tilt": 1, "zoom": 0.5})[0] == 200
+        assert (c.state["moves"][0]["pan"], c.state["moves"][0]["zoom"]) == (0.0, 0.5)     # pan/tilt ignorés, jamais envoyés
+        for action in ("preset", "goto", "home", "sethome"):
+            assert s.dispatch("POST", f"/ptz/1/{action}", {"name": "x", "token": "t"})[0] == 409
+    finally:
+        c.close()
+
+
+def test_ptz_camera_inconnue_et_erreurs(tmp_path):
+    c = FakePtzCamera()
+    try:
+        s = svc_with_cam(tmp_path, c.port, password="faux")
+        assert s.dispatch("POST", "/ptz/2/stop", {})[0] == 404
+        code, r = s.dispatch("POST", "/ptz/1/stop", {})
+        assert code in (409, 502) and "faux" not in json.dumps(r)
+        assert s.dispatch("POST", "/ptz/1/<script>", {})[0] == 404
+    finally:
+        c.close()
+
+
+def test_corps_json_vide_en_liste_accepte(tmp_path):
+    import threading, subprocess as sp
+    from nvr_core import __main__ as m
+    sock = tmp_path / "c.sock"
+    threading.Thread(target=m.serve, args=(Service(cfg_for(tmp_path)), str(sock)), daemon=True).start()
+    assert wait(lambda: sock.exists())
+    for body, want in (("[]", "404"), ("{}", "404"), ("[1]", "400"), ("pas du json", "400")):
+        r = sp.run(["curl", "-s", "-o", "/dev/null", "-w", "%{http_code}", "--unix-socket", str(sock), "-X", "POST", "http://x/ptz/9/stop", "-d", body], capture_output=True, text=True)
+        assert r.stdout == want, (body, r.stdout)   # 404 = traité (caméra inconnue) ; 400 = JSON refusé

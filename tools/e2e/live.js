@@ -22,7 +22,7 @@ const badges = (page) => page.$$eval('.tile .badge', (els) => els.map((e) => e.t
   const browser = await chromium.launch({ args: ['--ignore-certificate-errors'] });
   const ctx = await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 900, height: 900 } });
   const page = await ctx.newPage();
-  const errors = []; page.on('pageerror', (e) => errors.push(String(e)));
+  const errors = []; const bad = []; page.on('pageerror', (e) => errors.push(String(e))); page.on('response', (r) => { if (r.status() >= 400 && !/\/_s\/ws/.test(r.url())) bad.push(r.status() + ' ' + r.url()); });
   if (process.env.E2E_DEBUG) { page.on('websocket', (ws) => { console.log('WS ouvert', ws.url()); ws.on('framesent', (f) => console.log('  >', String(f.payload).slice(0, 80))); ws.on('framereceived', (f) => console.log('  <', String(f.payload).slice(0, 80))); ws.on('close', () => console.log('WS fermé')); }); page.on('console', (m) => console.log('console:', m.type(), m.text())); page.on('response', (r) => { if (r.url().includes('/js/') || r.status() >= 400) console.log('http', r.status(), r.url()); }); }
   await login(page, 'adm');
 
@@ -76,12 +76,50 @@ const badges = (page) => page.$$eval('.tile .badge', (els) => els.map((e) => e.t
   await page.evaluate(() => window.NvrLive.highlight(Number(document.querySelector('.tile').dataset.id)));
   ok(await page.$('.tile.hl') !== null, 'case mise en évidence');
 
+  // 6b. PTZ : joystick, zoom, positions, repos — toute la chaîne (navigateur → Nginx → Laravel → nvr-core → caméra ONVIF simulée)
+  await page.selectOption('#size', '4');
+  await page.click('.tile:nth-child(1)');
+  await page.waitForSelector('#ptz:not([hidden])', { timeout: 15000 });
+  ok(await page.isVisible('#pad') && await page.isVisible('#zoombtns') && await page.isVisible('#presetbox'), 'PTZ : joystick, zoom et positions affichés (capacités lues sur la caméra)');
+  const state = () => JSON.parse(fs.readFileSync(W + '/onvif_state.json', 'utf8'));
+  const pad = await page.locator('#pad').boundingBox();
+  const cx = pad.x + pad.width / 2, cy = pad.y + pad.height / 2;
+  const s0 = state();
+  await page.mouse.move(cx, cy); await page.mouse.down(); await page.mouse.move(cx + pad.width * 0.45, cy - pad.width * 0.2, { steps: 4 });
+  await page.waitForTimeout(900);
+  await page.mouse.up(); await page.waitForTimeout(800);
+  const s1 = state(); const mv = s1.moves.slice(s0.moves.length);
+  ok(mv.length >= 1 && mv.at(-1).pan > 0.5 && mv.at(-1).tilt > 0.1, 'joystick vers la droite et le haut : ContinuousMove reçu par la caméra ' + JSON.stringify(mv.at(-1)));
+  ok(s1.stops > s0.stops, 'relâcher le joystick envoie un arrêt');
+  const z0 = state().moves.length;
+  const zb = await page.locator('#zin').boundingBox();
+  await page.mouse.move(zb.x + zb.width / 2, zb.y + zb.height / 2); await page.mouse.down(); await page.waitForTimeout(500); await page.mouse.up(); await page.waitForTimeout(600);
+  ok(state().moves.slice(z0).some((m) => m.zoom > 0 && m.pan === 0), 'zoom avant maintenu : ContinuousMove zoom reçu');
+  await page.click('#psave'); await page.fill('#pname', 'Portail'); await page.click('#pform button');
+  await page.waitForSelector('.pitem');
+  ok((await page.textContent('.pitem')).includes('Portail'), 'position « Portail » mémorisée et listée');
+  await page.waitForSelector('.pitem img', { timeout: 20000 }).catch(() => {});
+  ok(await page.$('.pitem img') !== null && await page.evaluate(() => { const i = document.querySelector('.pitem img'); return i && i.complete && i.naturalWidth > 0; }), 'vignette de la position affichée');
+  const g0 = state().goto.length;
+  await page.click('.pitem img'); await page.waitForTimeout(600);
+  ok(state().goto.length === g0 + 1, 'toucher la position envoie GotoPreset à la caméra');
+  ok(await page.isVisible('#full') && !(await page.evaluate(() => document.getElementById('full').hidden)), 'la vue plein écran reste ouverte après la saisie');
+  await page.click('#pmanage'); await page.click('.pitem button[title="Position de repos"]'); await page.waitForTimeout(500);
+  ok((await page.textContent('.pitem')).includes('★'), 'position de repos désignée');
+  page.once('dialog', (d) => d.accept());
+  await page.click('.pitem button[title="Supprimer"]'); await page.waitForTimeout(800);
+  ok(await page.$('.pitem') === null, 'position supprimée');
+  await page.click('#fullclose');
+
   // 7. Droits : un « viewer » sans caméra n'obtient aucun flux (même en connaissant l'adresse)
   const ctx2 = await browser.newContext({ ignoreHTTPSErrors: true });
   const p2 = await ctx2.newPage(); await login(p2, 'vue');
   ok((await p2.textContent('body')).includes('Aucune caméra disponible'), 'viewer sans droit : aucune caméra listée');
   const res = await p2.evaluate(() => new Promise((r) => { const s = new WebSocket('wss://' + location.host + '/_s/ws?src=cam1_main'); s.onopen = () => r('ouvert'); s.onerror = () => r('refusé'); setTimeout(() => r('refusé'), 4000); }));
   ok(res === 'refusé', 'viewer : WebSocket directe vers cam1_main ' + res);
+  const pr = await p2.evaluate(() => fetch('/ptz/1/move', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': document.querySelector('meta[name=csrf-token]').content }, body: '{"pan":1}' }).then((r) => r.status));
+  ok(pr === 403, 'viewer : commande PTZ refusée (403)');
+  ok(bad.length === 0, 'aucune requête en erreur (4xx/5xx) pendant le scénario' + (bad.length ? ' : ' + bad.join(' | ') : ''));
   ok(errors.length === 0, 'aucune erreur JavaScript' + (errors.length ? ' : ' + errors.join(' | ') : ''));
   await browser.close();
   console.log(failed ? `\n${failed} échec(s)` : '\nTout est vert');

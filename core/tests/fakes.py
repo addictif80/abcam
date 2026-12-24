@@ -1,5 +1,6 @@
 """Fausses caméras pour les tests : serveur RTSP (DESCRIBE + Digest), serveur ONVIF (WS-Security), répondeur WS-Discovery."""
 import base64
+import html
 import hashlib
 import http.server
 import re
@@ -141,3 +142,93 @@ class FakeWsd:
 
     def close(self):
         self.sock.close()
+
+
+class FakePtzCamera:
+    """Caméra ONVIF PTZ : GetCapabilities, GetProfiles, GetNodes, ContinuousMove, Stop, presets, home. Vérifie WS-Security."""
+
+    def __init__(self, user="cam", pwd="secret", pan_tilt=True, zoom=True, max_presets=16, home=True, bad_xaddr_host=False, host="127.0.0.1", port=0):
+        outer = self
+        self.state = {"moves": [], "stops": 0, "presets": {}, "next": 1, "home_goto": 0, "home_set": 0, "goto": []}
+        self.cfg = dict(pan_tilt=pan_tilt, zoom=zoom, max_presets=max_presets, home=home)
+        self.log = []
+
+        class H(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def do_POST(self):
+                body = self.rfile.read(int(self.headers["Content-Length"]))
+                root = ET.fromstring(body)
+                g = lambda t: next((e.text for e in root.iter() if e.tag.endswith("}" + t)), None)
+                nonce, created, digest = base64.b64decode(g("Nonce")), g("Created"), g("Password")
+                want = base64.b64encode(hashlib.sha1(nonce + created.encode() + pwd.encode()).digest()).decode()
+                if g("Username") != user or digest != want:
+                    self.send_response(400); self.end_headers(); return
+                op = next(e for e in next(x for x in root if x.tag.endswith("Body"))).tag.split("}")[-1]
+                outer.log.append((self.path, op))
+                host = "evil.example.org" if bad_xaddr_host else f"127.0.0.1:{outer.port}"
+                s = outer.state
+                inner = ""
+                if op == "GetCapabilities":
+                    inner = (f'<tds:GetCapabilitiesResponse xmlns:tds="http://www.onvif.org/ver10/device/wsdl" xmlns:tt="http://www.onvif.org/ver10/schema"><tds:Capabilities>'
+                             f"<tt:Media><tt:XAddr>http://{host}/onvif/media_service</tt:XAddr></tt:Media>"
+                             f"<tt:PTZ><tt:XAddr>http://{host}/onvif/ptz_service</tt:XAddr></tt:PTZ></tds:Capabilities></tds:GetCapabilitiesResponse>")
+                elif op == "GetProfiles":
+                    inner = ('<trt:GetProfilesResponse xmlns:trt="http://www.onvif.org/ver10/media/wsdl" xmlns:tt="http://www.onvif.org/ver10/schema">'
+                             '<trt:Profiles token="profile_nosuch"><tt:Name>x</tt:Name></trt:Profiles>'
+                             '<trt:Profiles token="profile_1"><tt:Name>main</tt:Name><tt:PTZConfiguration token="ptzc"/></trt:Profiles></trt:GetProfilesResponse>')
+                elif op == "GetNodes":
+                    c = outer.cfg
+                    sp = ""
+                    if c["pan_tilt"]:
+                        sp += "<tt:ContinuousPanTiltVelocitySpace/>"
+                    if c["zoom"]:
+                        sp += "<tt:ContinuousZoomVelocitySpace/>"
+                    inner = (f'<tptz:GetNodesResponse xmlns:tptz="http://www.onvif.org/ver20/ptz/wsdl" xmlns:tt="http://www.onvif.org/ver10/schema"><tptz:PTZNode token="n">'
+                             f"<tt:SupportedPTZSpaces>{sp}</tt:SupportedPTZSpaces><tt:MaximumNumberOfPresets>{c['max_presets']}</tt:MaximumNumberOfPresets>"
+                             f"<tt:HomeSupported>{'true' if c['home'] else 'false'}</tt:HomeSupported></tptz:PTZNode></tptz:GetNodesResponse>")
+                elif op == "ContinuousMove":
+                    pt = next((e for e in root.iter() if e.tag.endswith("}PanTilt") and e.get("x") is not None), None)
+                    zm = next((e for e in root.iter() if e.tag.endswith("}Zoom") and e.get("x") is not None), None)
+                    s["moves"].append({"pan": float(pt.get("x")) if pt is not None else 0.0, "tilt": float(pt.get("y")) if pt is not None else 0.0,
+                                       "zoom": float(zm.get("x")) if zm is not None else 0.0, "timeout": g("Timeout"), "profile": g("ProfileToken")})
+                    inner = '<tptz:ContinuousMoveResponse xmlns:tptz="http://www.onvif.org/ver20/ptz/wsdl"/>'
+                elif op == "Stop":
+                    s["stops"] += 1
+                    inner = '<tptz:StopResponse xmlns:tptz="http://www.onvif.org/ver20/ptz/wsdl"/>'
+                elif op == "GetPresets":
+                    ps = "".join(f'<tptz:Preset token="{t}"><tt:Name>{html.escape(n)}</tt:Name></tptz:Preset>' for t, n in s["presets"].items())
+                    inner = f'<tptz:GetPresetsResponse xmlns:tptz="http://www.onvif.org/ver20/ptz/wsdl" xmlns:tt="http://www.onvif.org/ver10/schema">{ps}</tptz:GetPresetsResponse>'
+                elif op == "SetPreset":
+                    if len(s["presets"]) >= outer.cfg["max_presets"]:
+                        self.send_response(500); self.end_headers(); self.wfile.write(b'<s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope"><s:Body><s:Fault><s:Reason><s:Text>too many presets</s:Text></s:Reason></s:Fault></s:Body></s:Envelope>'); return
+                    tok = f"p{s['next']}"; s["next"] += 1; s["presets"][tok] = g("PresetName")
+                    inner = f'<tptz:SetPresetResponse xmlns:tptz="http://www.onvif.org/ver20/ptz/wsdl"><tptz:PresetToken>{tok}</tptz:PresetToken></tptz:SetPresetResponse>'
+                elif op == "GotoPreset":
+                    s["goto"].append(g("PresetToken"))
+                    inner = '<tptz:GotoPresetResponse xmlns:tptz="http://www.onvif.org/ver20/ptz/wsdl"/>'
+                elif op == "RemovePreset":
+                    s["presets"].pop(g("PresetToken"), None)
+                    inner = '<tptz:RemovePresetResponse xmlns:tptz="http://www.onvif.org/ver20/ptz/wsdl"/>'
+                elif op == "GotoHomePosition":
+                    s["home_goto"] += 1
+                    inner = '<tptz:GotoHomePositionResponse xmlns:tptz="http://www.onvif.org/ver20/ptz/wsdl"/>'
+                elif op == "SetHomePosition":
+                    s["home_set"] += 1
+                    inner = '<tptz:SetHomePositionResponse xmlns:tptz="http://www.onvif.org/ver20/ptz/wsdl"/>'
+                else:
+                    self.send_response(400); self.end_headers(); return
+                resp = f'<?xml version="1.0"?><s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope"><s:Body>{inner}</s:Body></s:Envelope>'.encode()
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(resp)))
+                self.end_headers()
+                self.wfile.write(resp)
+
+        self.srv = http.server.ThreadingHTTPServer((host, port), H)
+        self.port = self.srv.server_address[1]
+        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+
+    def close(self):
+        self.srv.shutdown()
+        self.srv.server_close()

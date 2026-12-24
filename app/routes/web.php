@@ -33,6 +33,17 @@ Route::middleware([EnsureInstalled::class])->group(function () {
         Route::post('/live/layouts', [\App\Http\Controllers\LiveController::class, 'save'])->middleware('throttle:30,1');
         Route::post('/live/layouts/{id}/supprimer', [\App\Http\Controllers\LiveController::class, 'destroy'])->whereNumber('id');
 
+        Route::prefix('ptz')->controller(\App\Http\Controllers\PtzController::class)->group(function () {
+            Route::get('/{camera}/info', 'info');
+            Route::post('/{camera}/move', 'move')->middleware('throttle:300,1');
+            Route::post('/{camera}/stop', 'stop')->middleware('throttle:300,1');
+            Route::post('/{camera}/presets', 'storePreset')->middleware('throttle:20,1');
+            Route::post('/presets/{preset}/goto', 'goto')->whereNumber('preset')->middleware('throttle:60,1');
+            Route::post('/presets/{preset}/supprimer', 'deletePreset')->whereNumber('preset');
+            Route::post('/presets/{preset}/repos', 'setRest')->whereNumber('preset');
+            Route::get('/presets/{preset}/thumb', 'thumb')->whereNumber('preset');
+        });
+
         Route::middleware('role:admin')->prefix('cameras')->controller(\App\Http\Controllers\CameraController::class)->group(function () {
             Route::get('/', 'index');
             Route::post('/scan', 'scanStart')->middleware('throttle:10,1');

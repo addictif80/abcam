@@ -57,3 +57,19 @@ WebRTC réel depuis un téléphone sur le Wi-Fi / sous Tailscale vers `IP:8555` 
 
 ### Notes de sécurité découvertes
 go2rtc crée un flux **à la volée** pour toute valeur `src` qui n'est pas un nom connu (SSRF possible). Nginx ne lui transmet donc que le nom `camN_(main|sub)` validé et autorisé (variable unique) ; ne jamais élargir cette liste blanche.
+
+## Lot 4a : PTZ (pilotage, positions nommées, position de repos)
+
+### Fait
+- `nvr-core` : client ONVIF PTZ (GetCapabilities, GetProfiles, GetNodes, ContinuousMove, Stop, presets, home). Les capacités sont **lues sur la caméra** (pan/tilt, zoom, nombre de positions, home) ; l'interface masque ce qui n'est pas pris en charge et le service refuse (409) ce que la caméra ne sait pas faire. Mouvements **bornés dans le temps** (1 s, renouvelés par le joystick) : si le navigateur disparaît, la caméra s'arrête seule. Aucune URL annoncée par la caméra n'est suivie vers un autre hôte.
+- Laravel : droit **PTZ par caméra** vérifié côté serveur à chaque commande (un « viewer » n'a jamais ce droit), 16 positions maximum par caméra, vignette (instantané du flux secondaire), journal d'audit, vignettes servies uniquement avec le droit de voir, sans cache.
+- Interface (plein écran) : joystick tactile (événements pointeur : tactile et souris), zoom maintenu, liste de positions avec vignette, mémorisation avec saisie dans la page, position de repos (★, une seule par caméra), suppression.
+
+### Vérifié
+pytest 87 (dont API PTZ complète contre une caméra ONVIF simulée qui contrôle WS-Security) ; Pest 96 ; **essai navigateur de bout en bout** avec le vrai `nvr-core` et une caméra ONVIF simulée sur une adresse privée : joystick → ContinuousMove (pan 0,9 / tilt 0,4), relâcher → Stop, zoom maintenu, position mémorisée avec vignette, GotoPreset, position de repos, suppression, droits (viewer : 403), aucune requête en erreur. Cet essai a trouvé deux défauts avant livraison : l'arrêt du joystick échouait (corps JSON `[]` refusé) et `prompt()` fermait la vue plein écran.
+
+### Non vérifié (vraie Tapo)
+Quelles opérations ONVIF PTZ votre modèle accepte réellement (GetNodes, ContinuousMove, presets, home) ; vitesses et sens du joystick ; ressenti tactile sur téléphone ; limite réelle de positions de la caméra.
+
+### Reste pour la phase 1 (lot 4b)
+Position de repos appliquée automatiquement, patrouilles (suite de positions, durée, vitesse, plages horaires, plusieurs par caméra), suspension par commande manuelle puis reprise après délai, appel d'une position par un événement.

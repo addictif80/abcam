@@ -83,20 +83,90 @@
     openFull(id);
   }
 
+  // ------------------------------- PTZ (plein écran) : joystick tactile, zoom, positions ------------------------------
+  let ptzCam = null, ptzTimer = null, ptzCur = { pan: 0, tilt: 0, zoom: 0 }, ptzManage = false, ptzInfo = null;
+  const ptzSend = () => api('POST', '/ptz/' + ptzCam + '/move', ptzCur);
+  function ptzStart() { if (!ptzTimer) { ptzSend(); ptzTimer = setInterval(ptzSend, 600); } }
+  function ptzEnd() {
+    if (!ptzTimer && ptzCur.pan === 0 && ptzCur.tilt === 0 && ptzCur.zoom === 0) return;
+    clearInterval(ptzTimer); ptzTimer = null; ptzCur = { pan: 0, tilt: 0, zoom: 0 };
+    if (ptzCam) api('POST', '/ptz/' + ptzCam + '/stop');
+    $('knob').style.left = '50%'; $('knob').style.top = '50%';
+  }
+  function bindPad() {
+    const pad = $('pad'), knob = $('knob'); let active = false, lastSend = 0;
+    const upd = (e) => {
+      const r = pad.getBoundingClientRect(), R = r.width / 2;
+      let x = (e.clientX - r.left - R) / R, y = (e.clientY - r.top - R) / R; const n = Math.hypot(x, y);
+      if (n > 1) { x /= n; y /= n; }
+      knob.style.left = (50 + x * 35) + '%'; knob.style.top = (50 + y * 35) + '%';
+      const dz = (v) => (Math.abs(v) < 0.15 ? 0 : Math.round(v * 100) / 100);
+      ptzCur = { pan: dz(x), tilt: dz(-y), zoom: 0 };
+    };
+    pad.addEventListener('pointerdown', (e) => { active = true; pad.setPointerCapture(e.pointerId); upd(e); ptzStart(); e.preventDefault(); });
+    pad.addEventListener('pointermove', (e) => { if (!active) return; upd(e); if (Date.now() - lastSend > 150) { lastSend = Date.now(); ptzSend(); } });
+    const end = () => { active = false; ptzEnd(); };
+    ['pointerup', 'pointercancel', 'lostpointercapture'].forEach((t) => pad.addEventListener(t, end));
+    [['zin', 0.6], ['zout', -0.6]].forEach(([id, z]) => {
+      const b = $(id);
+      b.addEventListener('pointerdown', (e) => { b.setPointerCapture(e.pointerId); ptzCur = { pan: 0, tilt: 0, zoom: z }; ptzStart(); e.preventDefault(); });
+      ['pointerup', 'pointercancel', 'lostpointercapture'].forEach((t) => b.addEventListener(t, ptzEnd));
+    });
+  }
+  async function loadPtz(id) {
+    $('ptz').hidden = true; ptzInfo = null; ptzCam = id;
+    const r = await api('GET', '/ptz/' + id + '/info');
+    if (!r.ok || ptzCam !== id || !r.data.can_ptz) return;
+    ptzInfo = r.data; const c = r.data.caps;
+    $('pad').hidden = !c.pan_tilt; $('zoombtns').hidden = !c.zoom; $('presetbox').hidden = !c.presets;
+    $('ptz').hidden = !(c.pan_tilt || c.zoom || c.presets); renderPresets();
+  }
+  function renderPresets() {
+    const box = $('plist'); box.replaceChildren(); if (!ptzInfo) return;
+    ptzInfo.presets.forEach((p) => {
+      const item = document.createElement('div'); item.className = 'pitem';
+      let img;
+      if (p.has_thumb) { img = document.createElement('img'); img.src = '/ptz/presets/' + p.id + '/thumb'; img.alt = p.name; } else { img = document.createElement('div'); img.className = 'noimg'; }
+      img.addEventListener('click', () => api('POST', '/ptz/presets/' + p.id + '/goto'));
+      const label = document.createElement('div'); label.className = p.is_rest ? 'rest' : ''; label.textContent = (p.is_rest ? '★ ' : '') + p.name;
+      item.append(img, label);
+      if (ptzManage) {
+        const star = document.createElement('button'); star.className = 'sec x'; star.textContent = p.is_rest ? '★' : '☆'; star.title = 'Position de repos'; star.style.right = '1.8rem';
+        star.addEventListener('click', async () => { await api('POST', '/ptz/presets/' + p.id + '/repos'); if (ptzCam) loadPtz(ptzCam); });
+        const del = document.createElement('button'); del.className = 'sec x'; del.textContent = '✕'; del.title = 'Supprimer';
+        del.addEventListener('click', async () => { if (confirm('Supprimer la position « ' + p.name + ' » ?')) { await api('POST', '/ptz/presets/' + p.id + '/supprimer'); if (ptzCam) loadPtz(ptzCam); } });
+        item.append(star, del);
+      }
+      box.append(item);
+    });
+  }
+  // Saisie du nom dans la page (pas de prompt() : il fait quitter le plein écran et il est peu adapté au mobile)
+  $('psave').addEventListener('click', () => { $('pform').hidden = !$('pform').hidden; if (!$('pform').hidden) $('pname').focus(); });
+  $('pform').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const name = $('pname').value.trim(); if (!name || !ptzCam) return;
+    const r = await api('POST', '/ptz/' + ptzCam + '/presets', { name });
+    $('pmsg').textContent = r.ok ? '' : ((r.data && (r.data.error || r.data.message)) || 'Enregistrement impossible.');
+    if (r.ok) { $('pname').value = ''; $('pform').hidden = true; if (ptzCam) loadPtz(ptzCam); }
+  });
+  $('pmanage').addEventListener('click', () => { ptzManage = !ptzManage; $('pmanage').textContent = ptzManage ? 'Terminer' : 'Gérer'; renderPresets(); });
+  bindPad();
+
   function openFull(id) {
     stopGrid(); $('full').hidden = false; $('fulltitle').textContent = byId.get(id).name;
     const v = $('fullvideo'); const st = $('fullstate'); badge(st, 'connecting');
     fullPlayer = new window.NvrPlayer.LivePlayer(v, id, 'main', (s) => badge(st, s)); fullPlayer.start();
     if ($('full').requestFullscreen) $('full').requestFullscreen().catch(() => {});
+    loadPtz(id);
   }
   function closeFull() {
+    ptzEnd(); ptzCam = null; $('ptz').hidden = true;
     if (fullPlayer) { fullPlayer.stop(); fullPlayer = null; }
     $('full').hidden = true;
     if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
     render();
   }
   $('fullclose').addEventListener('click', closeFull);
-  document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement && !$('full').hidden) closeFull(); });
 
   $('size').addEventListener('change', (e) => { size = Number(e.target.value); page = 0; render(); });
   $('layouts').addEventListener('change', (e) => { layoutId = e.target.value; applyLayout(); fillLayoutSelect(); render(); });
@@ -121,6 +191,7 @@
   let hideTimer = null;
   document.addEventListener('visibilitychange', () => {
     clearTimeout(hideTimer);
+    if (document.hidden) ptzEnd();
     if (document.hidden) hideTimer = setTimeout(() => { players.forEach((p) => p.stop()); if (fullPlayer) fullPlayer.stop(); }, 15000);
     else if ($('full').hidden) render(); else if (fullPlayer) fullPlayer.start();
   });

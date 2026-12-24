@@ -33,7 +33,8 @@ class CoreClient
             CURLOPT_HTTPHEADER => ['Content-Type: application/json'],
         ]);
         if ($body !== null) {
-            curl_setopt($ch, CURLOPT_POSTFIELDS, json_encode($body));
+            // Un tableau vide doit devenir {} (objet JSON) et non [] : nvr-core n'accepte que des objets.
+            curl_setopt($ch, CURLOPT_POSTFIELDS, json_encode($body === [] ? new \stdClass : $body));
         }
         $raw = curl_exec($ch);
         $code = (int) curl_getinfo($ch, CURLINFO_RESPONSE_CODE);

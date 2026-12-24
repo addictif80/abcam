@@ -24,6 +24,16 @@
     <div class="pager"><button id="prev" class="sec sm" type="button">‹</button><span id="page" class="muted"></span><button id="next" class="sec sm" type="button">›</button></div>
     <div id="full" class="full" hidden>
         <video id="fullvideo" muted playsinline autoplay></video>
+        <div id="ptz" class="ptz" hidden>
+            <div id="pad" class="pad" hidden aria-label="Joystick" role="application"><div id="knob" class="knob"></div></div>
+            <div id="zoombtns" class="zoombtns" hidden><button id="zin" class="sec" type="button" aria-label="Zoom avant">＋</button><button id="zout" class="sec" type="button" aria-label="Zoom arrière">－</button></div>
+            <div id="presetbox" class="presetbox" hidden>
+                <div class="row"><button id="psave" class="sec sm" type="button">Mémoriser la position</button><button id="pmanage" class="sec sm" type="button">Gérer</button></div>
+                <form id="pform" class="row" hidden><input id="pname" maxlength="40" placeholder="Nom de la position" autocomplete="off"><button class="sm" style="margin:0">OK</button></form>
+                <p id="pmsg" class="err"></p>
+                <div id="plist" class="plist"></div>
+            </div>
+        </div>
         <div class="fullbar"><span id="fulltitle"></span><span id="fullstate" class="badge"></span><button id="fullclose" class="sec sm" type="button">Fermer</button></div>
     </div>
     @endif

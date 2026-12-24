@@ -1,0 +1,113 @@
+import pytest
+
+from nvr_core.onvif import OnvifClient, OnvifError
+from tests.fakes import FakePtzCamera
+
+
+@pytest.fixture
+def cam():
+    c = FakePtzCamera()
+    yield c
+    c.close()
+
+
+def client(cam, pwd="secret"):
+    return OnvifClient("127.0.0.1", cam.port, "cam", pwd)
+
+
+def test_capacites_lues_sur_la_camera(cam):
+    assert client(cam).capabilities() == {"pan_tilt": True, "zoom": True, "presets": True, "max_presets": 16, "home": True}
+
+
+def test_capacites_masquees_si_non_prises_en_charge():
+    c = FakePtzCamera(pan_tilt=False, zoom=False, max_presets=0, home=False)
+    try:
+        assert client(c).capabilities() == {"pan_tilt": False, "zoom": False, "presets": False, "max_presets": 0, "home": False}
+    finally:
+        c.close()
+
+
+def test_profil_avec_ptz_choisi_en_premier(cam):
+    cl = client(cam)
+    cl.continuous_move(0.5, -0.5)
+    assert cam.state["moves"][0]["profile"] == "profile_1"
+
+
+def test_mouvement_continu_borne_et_arret(cam):
+    cl = client(cam)
+    cl.continuous_move(3.0, -9.0, 0.25, seconds=99)
+    m = cam.state["moves"][0]
+    assert (m["pan"], m["tilt"], m["zoom"]) == (1.0, -1.0, 0.25) and m["timeout"] == "PT5.0S"   # vitesses et durée plafonnées
+    cl.continuous_move(0, 0, 0)
+    assert cam.state["stops"] == 1                                                              # vitesse nulle = arrêt
+    cl.stop()
+    assert cam.state["stops"] == 2
+
+
+def test_zoom_seul(cam):
+    client(cam).continuous_move(0, 0, -0.6)
+    m = cam.state["moves"][0]
+    assert (m["pan"], m["tilt"], m["zoom"]) == (0.0, 0.0, -0.6)
+
+
+def test_presets_cycle_complet(cam):
+    cl = client(cam)
+    t = cl.set_preset("Portail & garage")
+    assert [p["name"] for p in cl.presets()] == ["Portail & garage"]
+    cl.goto_preset(t, speed=0.5)
+    assert cam.state["goto"] == [t]
+    cl.remove_preset(t)
+    assert cl.presets() == []
+
+
+def test_limite_de_positions_remontee_proprement():
+    c = FakePtzCamera(max_presets=1)
+    try:
+        cl = client(c)
+        cl.set_preset("a")
+        with pytest.raises(OnvifError, match="too many presets"):
+            cl.set_preset("b")
+    finally:
+        c.close()
+
+
+def test_home(cam):
+    cl = client(cam)
+    cl.set_home(); cl.goto_home()
+    assert (cam.state["home_set"], cam.state["home_goto"]) == (1, 1)
+
+
+@pytest.mark.parametrize("bad", ["<x>", "a\nb", "", "x" * 41, "a\x00b"])
+def test_nom_de_position_invalide(cam, bad):
+    with pytest.raises(OnvifError):
+        client(cam).set_preset(bad)
+
+
+@pytest.mark.parametrize("tok", ["a b", "../x", "<t>", "", "x" * 65, "t;rm"])
+def test_jeton_invalide_jamais_envoye(cam, tok):
+    cl = client(cam)
+    for fn in (cl.goto_preset, cl.remove_preset):
+        with pytest.raises(OnvifError):
+            fn(tok)
+    assert cam.state["goto"] == []
+
+
+def test_mauvais_identifiants(cam):
+    with pytest.raises(OnvifError):
+        client(cam, pwd="faux").continuous_move(1, 0)
+    assert cam.state["moves"] == []
+
+
+def test_injoignable():
+    with pytest.raises(OnvifError):
+        OnvifClient("127.0.0.1", 1, "cam", "x", timeout=0.5).stop()
+
+
+def test_ne_suit_pas_une_adresse_de_service_vers_un_autre_hote():
+    c = FakePtzCamera(bad_xaddr_host=True)
+    try:
+        cl = client(c)
+        cl.continuous_move(1, 0)                     # fonctionne via les chemins par défaut, sur l'IP configurée
+        assert c.state["moves"] and all(p.startswith("/onvif/") for p, _ in c.log)
+    finally:
+        c.close()

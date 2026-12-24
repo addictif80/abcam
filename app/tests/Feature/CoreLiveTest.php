@@ -33,6 +33,8 @@ it('dialogue réellement avec nvr-core (processus Python, socket Unix)', functio
         expect($code)->toBe(400);   // refusé par le service lui-même
         [$code] = $c->post('/probe', ['ip' => '192.168.9.9', 'username' => 'a', 'password' => 'b']);
         expect($code)->toBe(403);
+        [$code] = $c->post('/ptz/9/stop');   // corps vide : doit être envoyé comme {} et traité (404 = caméra inconnue), pas rejeté (400)
+        expect($code)->toBe(404);
     } finally {
         proc_terminate($proc);
         proc_close($proc);

@@ -4,6 +4,7 @@ import base64
 import ipaddress
 import json
 import os
+import re
 import subprocess
 import threading
 import time
@@ -13,6 +14,7 @@ from pathlib import Path
 
 from . import __version__, discovery, onvif, rtsp
 from .g2api import G2Error, Go2rtc, Syncer
+from .onvif import OnvifClient, OnvifError
 from .go2rtc import InvalidCamera, build_rtsp_url
 from .storage import volume_ready
 
@@ -81,6 +83,9 @@ class Service:
         self.jobs = ScanJobs(scanner)
         self.g2 = g2 or Go2rtc(cfg.go2rtc_sock)
         self.syncer = Syncer(self.g2)
+        self.cams: dict[int, dict] = {}              # caméras connues par la dernière synchro (identifiants en mémoire seulement)
+        self.onvif: dict[int, tuple] = {}            # id -> (signature, client)
+        self.last_manual: dict[int, float] = {}      # dernière commande manuelle par caméra (suspend les patrouilles)
 
     def ip_allowed(self, ip: str) -> bool:
         try:
@@ -137,7 +142,61 @@ class Service:
         if not isinstance(cams, list) or len(cams) > 200:
             return 400, {"error": "liste invalide"}
         cams = [c for c in cams if isinstance(c, dict) and self.ip_allowed(str(c.get("ip", "")))]
+        self.cams = {int(c["id"]): c for c in cams if isinstance(c.get("id"), int) and c.get("enabled", True)}
         return 200, self.syncer.sync(cams)
+
+    # --- PTZ ------------------------------------------------------------------------------------------------------
+    def _client(self, cid: int) -> OnvifClient | None:
+        c = self.cams.get(cid)
+        if not c:
+            return None
+        sig = (c["ip"], int(c.get("onvif_port", 2020)), c["username"], c["password"])
+        cur = self.onvif.get(cid)
+        if not cur or cur[0] != sig:
+            cur = (sig, OnvifClient(sig[0], sig[1], sig[2], sig[3]))
+            self.onvif[cid] = cur
+        return cur[1]
+
+    def ptz(self, cid: int, action: str, method: str, body: dict):
+        cl = self._client(cid)
+        if cl is None:
+            return 404, {"error": "caméra inconnue du service (synchronisation en attente ?)"}
+        with cl.lock:
+            if action == "caps" and method == "GET":
+                return 200, cl.capabilities()
+            if action == "presets" and method == "GET":
+                return 200, {"presets": cl.presets()}
+            if method != "POST":
+                return 404, {"error": "not found"}
+            caps = cl.capabilities()
+            if action == "move":
+                if not (caps["pan_tilt"] or caps["zoom"]):
+                    return 409, {"error": "cette caméra ne se pilote pas"}
+                pan, tilt, zoom = (float(body.get(k, 0) or 0) for k in ("pan", "tilt", "zoom"))
+                cl.continuous_move(pan if caps["pan_tilt"] else 0, tilt if caps["pan_tilt"] else 0, zoom if caps["zoom"] else 0, float(body.get("seconds", 1.0)))
+            elif action == "stop":
+                cl.stop()
+            elif action == "preset" and caps["presets"]:
+                self.last_manual[cid] = time.time()
+                return 200, {"token": cl.set_preset(str(body.get("name", "")))}
+            elif action == "goto" and caps["presets"]:
+                cl.goto_preset(str(body.get("token", "")), body.get("speed"))
+            elif action == "preset/delete" and caps["presets"]:
+                cl.remove_preset(str(body.get("token", "")))
+            elif action == "home" and caps["home"]:
+                cl.goto_home()
+            elif action == "sethome" and caps["home"]:
+                cl.set_home()
+            else:
+                return 409, {"error": "fonction non prise en charge par cette caméra"}
+            self.last_manual[cid] = time.time()
+            return 200, {"ok": True}
+
+    def camera_frame(self, cid: int):
+        if cid not in self.cams:
+            return 404, {"error": "caméra inconnue"}
+        jpg = self.g2.frame_jpeg(f"cam{cid}_sub")
+        return (200, {"jpeg_b64": base64.b64encode(jpg).decode()}) if jpg else (502, {"error": "aucune image reçue"})
 
     def dispatch(self, method: str, path: str, body: dict):
         try:
@@ -153,7 +212,15 @@ class Service:
                 return self.snapshot(body)
             if method == "POST" and path == "/sync":
                 return self.sync(body)
+            m = re.match(r"^/ptz/(\d{1,6})/([a-z/]{2,16})$", path)
+            if m:
+                return self.ptz(int(m.group(1)), m.group(2), method, body)
+            m = re.match(r"^/camera/(\d{1,6})/frame$", path)
+            if method == "GET" and m:
+                return self.camera_frame(int(m.group(1)))
             return 404, {"error": "not found"}
+        except OnvifError as e:
+            return 502, {"error": str(e)}
         except discovery.ScanRefused as e:
             return 400, {"error": str(e)}
         except (InvalidCamera, rtsp.ProbeError, ValueError, TypeError) as e:
@@ -185,6 +252,8 @@ def make_handler(service: Service):
                     return self._send(413, {"error": "corps trop grand"})
                 try:
                     body = json.loads(self.rfile.read(n) or b"{}")
+                    if body == []:          # un corps vide sérialisé en liste par un client : traité comme {}
+                        body = {}
                     if not isinstance(body, dict):
                         raise ValueError
                 except ValueError:
