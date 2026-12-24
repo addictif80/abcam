@@ -214,6 +214,8 @@ for f in "$SRC"/deploy/systemd/*; do install -m 0644 "$f" /etc/systemd/system/; 
 systemctl daemon-reload
 systemctl enable --now go2rtc nvr-core nvr-queue nvr-scheduler.timer nvr-apply.path >/dev/null
 [ "$GO2RTC_CHANGED" = 0 ] || systemctl restart go2rtc
+# Le code Python/PHP vient d'être mis à jour : les services déjà lancés gardent l'ancien en mémoire, on les relance.
+systemctl restart nvr-core nvr-queue
 
 # --- Pare-feu, fail2ban -----------------------------------------------------------------
 log "nftables / fail2ban"
