@@ -34,6 +34,23 @@
                 <p id="pmsg" class="err"></p>
                 <div id="plist" class="plist"></div>
             </div>
+            <div id="patrolbox" class="presetbox" hidden>
+                <div class="row"><strong style="flex:2">Patrouilles</strong><span id="patrolstate" class="badge"></span><button id="pnew" class="sec sm" type="button">Nouvelle</button></div>
+                <div id="patrollist"></div>
+                <form id="pedit" hidden>
+                    <label>Nom<input id="pe_name" maxlength="40"></label>
+                    <label>Vitesse<select id="pe_speed"><option value="">Par défaut</option><option value="0.3">Lente</option><option value="0.6">Moyenne</option><option value="1">Rapide</option></select></label>
+                    <strong>Étapes (dans l'ordre)</strong><div id="pe_steps"></div><button id="pe_addstep" class="sec sm" type="button">+ étape</button>
+                    <strong>Plages horaires (heure locale)</strong><div id="pe_wins"></div><button id="pe_addwin" class="sec sm" type="button">+ plage</button>
+                    <div class="row"><button class="sm">Enregistrer</button><button id="pe_cancel" class="sec sm" type="button">Annuler</button></div>
+                    <p id="pe_msg" class="err"></p>
+                </form>
+                <details><summary class="muted">Réglages de reprise</summary>
+                    <label>Reprise après une commande manuelle (s)<input id="rs_resume" type="number" min="10" max="3600"></label>
+                    <label>Retour à la position de repos après inactivité (s, 0 = jamais)<input id="rs_rest" type="number" min="0" max="86400"></label>
+                    <button id="rs_save" class="sec sm" type="button">Enregistrer les réglages</button>
+                </details>
+            </div>
         </div>
         <div class="fullbar"><span id="fulltitle"></span><span id="fullstate" class="badge"></span><button id="fullclose" class="sec sm" type="button">Fermer</button></div>
     </div>

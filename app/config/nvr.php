@@ -15,6 +15,9 @@ return [
     'storage_root' => env('NVR_STORAGE_ROOT', '/mnt/nvr'),
     'storage_marker' => '.nvr-volume',
 
+    // Fuseau des plages horaires (patrouilles, plannings) : heure LOCALE ; tout le reste est stocké en UTC.
+    'timezone' => env('NVR_TIMEZONE', 'Europe/Paris'),
+
     // Socket du service nvr-core (Python).
     'core_socket' => env('NVR_CORE_SOCKET', '/run/nvr-core/core.sock'),
 ];

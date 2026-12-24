@@ -15,6 +15,7 @@ from pathlib import Path
 from . import __version__, discovery, onvif, rtsp
 from .g2api import G2Error, Go2rtc, Syncer
 from .onvif import OnvifClient, OnvifError
+from .patrol import PatrolRunner, parse_plan
 from .go2rtc import InvalidCamera, build_rtsp_url
 from .storage import volume_ready
 
@@ -86,6 +87,7 @@ class Service:
         self.cams: dict[int, dict] = {}              # caméras connues par la dernière synchro (identifiants en mémoire seulement)
         self.onvif: dict[int, tuple] = {}            # id -> (signature, client)
         self.last_manual: dict[int, float] = {}      # dernière commande manuelle par caméra (suspend les patrouilles)
+        self.patrols = PatrolRunner(self)
 
     def ip_allowed(self, ip: str) -> bool:
         try:
@@ -143,6 +145,7 @@ class Service:
             return 400, {"error": "liste invalide"}
         cams = [c for c in cams if isinstance(c, dict) and self.ip_allowed(str(c.get("ip", "")))]
         self.cams = {int(c["id"]): c for c in cams if isinstance(c.get("id"), int) and c.get("enabled", True)}
+        self.patrols.set_plans({cid: parse_plan(c.get("ptz_plan")) for cid, c in self.cams.items() if c.get("ptz_plan")})
         return 200, self.syncer.sync(cams)
 
     # --- PTZ ------------------------------------------------------------------------------------------------------
@@ -166,6 +169,8 @@ class Service:
                 return 200, cl.capabilities()      # OnvifError -> 502 : l'appelant sait que la lecture a échoué (≠ « aucune capacité »)
             if action == "presets" and method == "GET":
                 return 200, {"presets": cl.presets()}
+            if action == "status" and method == "GET":
+                return 200, self.patrols.status(cid)
             if method != "POST":
                 return 404, {"error": "not found"}
             caps = cl.capabilities()
@@ -183,6 +188,12 @@ class Service:
                 cl.goto_preset(str(body.get("token", "")), body.get("speed"))
             elif action == "preset/delete" and caps["presets"]:
                 cl.remove_preset(str(body.get("token", "")))
+            elif action == "event" and caps["presets"]:
+                # Un événement appelle une position : la patrouille est suspendue `hold_s` secondes, puis reprend.
+                hold = max(5, min(3600, int(body.get("hold_s", 60))))
+                cl.goto_preset(str(body.get("token", "")))
+                self.last_manual[cid] = time.time() + hold - self._plan_resume(cid)
+                return 200, {"ok": True}
             elif action == "home" and caps["home"]:
                 cl.goto_home()
             elif action == "sethome" and caps["home"]:
@@ -191,6 +202,10 @@ class Service:
                 return 409, {"error": "fonction non prise en charge par cette caméra"}
             self.last_manual[cid] = time.time()
             return 200, {"ok": True}
+
+    def _plan_resume(self, cid: int) -> int:
+        plan = self.patrols.plans.get(cid)
+        return plan.resume_s if plan else 60
 
     def camera_frame(self, cid: int):
         if cid not in self.cams:

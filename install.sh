@@ -26,7 +26,7 @@ apt-get update
 apt-get install -y --no-install-recommends \
   nginx mariadb-server ffmpeg git curl ca-certificates openssl unzip rsync \
   php8.4-fpm php8.4-cli php8.4-mysql php8.4-mbstring php8.4-xml php8.4-curl php8.4-intl php8.4-zip php8.4-bcmath \
-  composer python3 python3-venv python3-pip nftables fail2ban iproute2
+  composer python3 python3-venv python3-pip nftables fail2ban iproute2 tzdata
 
 # --- Utilisateurs système (un par service) -------------------------------------
 log "Utilisateurs et groupes"

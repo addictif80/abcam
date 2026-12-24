@@ -6,7 +6,7 @@ R="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 : "${NVR_GO2RTC_BIN:?}"; : "${NVR_PY:?}"
 W="$(mktemp -d)"; export W
 FPM_BIN="$(ls /usr/sbin/php-fpm* | head -1)"
-cleanup() { ip addr del 192.168.77.5/32 dev lo 2>/dev/null || true; ip addr del 192.168.77.6/32 dev lo 2>/dev/null || true; nginx -s stop -c "$W/nginx.conf" >/dev/null 2>&1 || true; [ -f "$W/fpm.pid" ] && kill "$(cat "$W/fpm.pid")" 2>/dev/null || true; kill $(jobs -p) 2>/dev/null || true; pkill -f "$W/" 2>/dev/null || true; }
+cleanup() { [ -f "$W/core.pid" ] && kill "$(cat "$W/core.pid")" 2>/dev/null || true; ip addr del 192.168.77.5/32 dev lo 2>/dev/null || true; ip addr del 192.168.77.6/32 dev lo 2>/dev/null || true; nginx -s stop -c "$W/nginx.conf" >/dev/null 2>&1 || true; [ -f "$W/fpm.pid" ] && kill "$(cat "$W/fpm.pid")" 2>/dev/null || true; kill $(jobs -p) 2>/dev/null || true; pkill -f "$W/" 2>/dev/null || true; }
 trap cleanup EXIT
 mkdir -p "$W/keys" "$W/tls" /run/php
 # Deux adresses PRIVÉES (RFC 1918) sur lo : le service nvr-core refuse (à raison) les caméras en 127.x
@@ -33,7 +33,7 @@ PY
 "$NVR_GO2RTC_BIN" -config "$(cat "$W/g.json")" >/dev/null 2>&1 &
 for _ in $(seq 50); do [ -S "$W/g.sock" ] && break; sleep 0.1; done; chmod 0777 "$W/g.sock"
 # nvr-core réel (socket Unix) + synchronisation des caméras comme en production
-(cd "$R/core" && NVR_CORE_SOCKET="$W/core.sock" NVR_RUNTIME_JSON="$W/runtime.json" NVR_GO2RTC_SOCKET="$W/g.sock" NVR_STORAGE_ROOT="$W" NVR_REQUIRE_MOUNT=0 "$NVR_PY" -m nvr_core >/dev/null 2>&1 &)
+(cd "$R/core" && NVR_CORE_SOCKET="$W/core.sock" NVR_RUNTIME_JSON="$W/runtime.json" NVR_GO2RTC_SOCKET="$W/g.sock" NVR_STORAGE_ROOT="$W" NVR_REQUIRE_MOUNT=0 "$NVR_PY" -m nvr_core >/dev/null 2>&1 & echo $! > "$W/core.pid")
 for _ in $(seq 50); do [ -S "$W/core.sock" ] && break; sleep 0.1; done
 (cd "$R/app" && php artisan nvr:sync-cameras)
 

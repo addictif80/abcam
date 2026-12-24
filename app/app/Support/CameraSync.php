@@ -21,6 +21,7 @@ final class CameraSync
                 'id' => $c->id, 'ip' => $c->ip, 'rtsp_port' => $c->rtsp_port, 'onvif_port' => $c->onvif_port,
                 'stream_main_path' => $c->stream_main_path, 'stream_sub_path' => $c->stream_sub_path,
                 'username' => $cred['u'], 'password' => $cred['p'], 'enabled' => (bool) $c->enabled,
+                'ptz_plan' => PtzPlan::for($c->id),
             ];
         }
         try {

@@ -215,6 +215,11 @@ class FakePtzCamera:
                     tok = f"p{s['next']}"; s["next"] += 1; s["presets"][tok] = g("PresetName")
                     inner = f'<tptz:SetPresetResponse xmlns:tptz="http://www.onvif.org/ver20/ptz/wsdl"><tptz:PresetToken>{tok}</tptz:PresetToken></tptz:SetPresetResponse>'
                 elif op == "GotoPreset":
+                    if outer.quirk == "no_speed" and b"Speed" in body:
+                        s.setdefault("dropped", []).append("speed")
+                        self.close_connection = True
+                        self.connection.close()
+                        return
                     s["goto"].append(g("PresetToken"))
                     inner = '<tptz:GotoPresetResponse xmlns:tptz="http://www.onvif.org/ver20/ptz/wsdl"/>'
                 elif op == "RemovePreset":

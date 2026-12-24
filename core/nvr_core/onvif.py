@@ -248,13 +248,21 @@ class OnvifClient:
         return tok.strip()
 
     def goto_preset(self, token: str, speed: float | None = None) -> None:
+        """Rejoint une position. La vitesse est facultative : si la caméra la refuse (certains firmwares coupent la connexion),
+        on réessaie sans elle et on ne l'enverra plus (la patrouille fonctionne alors à la vitesse par défaut)."""
         if not TOKEN_RE.match(token):
             raise OnvifError("position invalide")
-        sp = ""
-        if speed is not None:
+        base = f"<tptz:GotoPreset><tptz:ProfileToken>{self.profile_token()}</tptz:ProfileToken><tptz:PresetToken>{token}</tptz:PresetToken>%s</tptz:GotoPreset>"
+        if speed is not None and getattr(self, "_speed_ok", True):
             v = max(0.05, min(1.0, float(speed)))
-            sp = f'<tptz:Speed><tt:PanTilt x="{v:.2f}" y="{v:.2f}"/><tt:Zoom x="{v:.2f}"/></tptz:Speed>'
-        self._ptz(f"<tptz:GotoPreset><tptz:ProfileToken>{self.profile_token()}</tptz:ProfileToken><tptz:PresetToken>{token}</tptz:PresetToken>{sp}</tptz:GotoPreset>")
+            zoom = '<tt:Zoom x="%.2f"/>' % v if self.capabilities().get("zoom") else ""
+            sp = f'<tptz:Speed><tt:PanTilt x="{v:.2f}" y="{v:.2f}"/>{zoom}</tptz:Speed>'
+            try:
+                self._ptz(base % sp)
+                return
+            except OnvifError:
+                self._speed_ok = False       # on retente sans vitesse ci-dessous ; l'échec réel (caméra morte) sera relevé par cet appel
+        self._ptz(base % "")
 
     def remove_preset(self, token: str) -> None:
         if not TOKEN_RE.match(token):

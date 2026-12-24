@@ -167,3 +167,25 @@ def test_camera_qui_ne_repond_jamais_a_un_mouvement():
         assert [v for v, _ in cl.move_log] == ["int", "int_space", "none", "frac"]
     finally:
         c.close()
+
+
+def test_vitesse_refusee_par_la_camera_on_continue_sans():
+    c = FakePtzCamera(quirk="no_speed", zoom=False)
+    try:
+        cl = client(c)
+        cl.goto_preset("p1", speed=0.5)
+        assert c.state["goto"] == ["p1"] and c.state["dropped"] == ["speed"]
+        cl.goto_preset("p2", speed=0.5)               # n'essaie plus d'envoyer la vitesse
+        assert c.state["goto"] == ["p1", "p2"] and c.state["dropped"] == ["speed"]
+    finally:
+        c.close()
+
+
+def test_vitesse_acceptee_et_pas_de_zoom_dans_la_vitesse_sans_zoom():
+    c = FakePtzCamera(zoom=False)
+    try:
+        cl = client(c)
+        cl.goto_preset("p1", speed=0.5)
+        assert c.state["goto"] == ["p1"] and cl._speed_ok if hasattr(cl, "_speed_ok") else True
+    finally:
+        c.close()

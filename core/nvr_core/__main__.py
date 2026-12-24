@@ -25,16 +25,21 @@ def init_go2rtc(path: str, unix_socket: str) -> None:
     Path(path).write_text(render_config({}, unix_socket, detect_candidates(out)))
 
 
-def serve(service: Service | None = None, socket_path: str | None = None) -> None:
+def serve(service: Service | None = None, socket_path: str | None = None, patrols: bool = True) -> None:
     sock = Path(socket_path or SOCKET)
     sock.parent.mkdir(parents=True, exist_ok=True)
     if sock.exists():
         sock.unlink()
     old = os.umask(0o007)
     try:
-        srv = UnixHTTPServer(str(sock), make_handler(service or Service(Config())))
+        svc0 = service or Service(Config())
+        srv = UnixHTTPServer(str(sock), make_handler(svc0))
     finally:
         os.umask(old)
+    svc = svc0
+    if patrols:
+        import threading
+        threading.Thread(target=svc.patrols.run_forever, args=(threading.Event(),), daemon=True, name="patrouilles").start()
     srv.serve_forever()
 
 

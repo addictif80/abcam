@@ -89,3 +89,12 @@ it('la page du direct n\'a aucun script en ligne', function () {
     $html = $this->get('/')->getContent();
     expect(preg_match('/<script(?![^>]*\bsrc=)/', $html))->toBe(0)->and($html)->toContain('/js/player.js')->toContain('/js/live.js');
 });
+
+it('tous les éléments que live.js manipule existent dans la page (une absence casse tout le script)', function () {
+    ($this->as)($this->admin);
+    $html = $this->get('/')->getContent();
+    $js = file_get_contents(public_path('js/live.js'));
+    preg_match_all('/\$\(\'([A-Za-z0-9_]+)\'\)/', $js, $m);
+    $missing = array_values(array_filter(array_unique($m[1]), fn ($id) => ! str_contains($html, 'id="'.$id.'"')));
+    expect($missing)->toBe([]);
+});

@@ -43,6 +43,13 @@ Route::middleware([EnsureInstalled::class])->group(function () {
             Route::post('/presets/{preset}/repos', 'setRest')->whereNumber('preset');
             Route::get('/presets/{preset}/thumb', 'thumb')->whereNumber('preset');
         });
+        Route::prefix('ptz')->controller(\App\Http\Controllers\PatrolController::class)->group(function () {
+            Route::get('/{camera}/patrols', 'index');
+            Route::post('/{camera}/patrols', 'save')->middleware('throttle:30,1,patrol-save:');
+            Route::post('/{camera}/reglages', 'settings')->middleware('throttle:30,1,patrol-settings:');
+            Route::post('/patrols/{patrol}/etat', 'toggle')->whereNumber('patrol')->middleware('throttle:60,1,patrol-toggle:');
+            Route::post('/patrols/{patrol}/supprimer', 'destroy')->whereNumber('patrol')->middleware('throttle:30,1,patrol-delete:');
+        });
 
         Route::middleware('role:admin')->prefix('cameras')->controller(\App\Http\Controllers\CameraController::class)->group(function () {
             Route::get('/', 'index');

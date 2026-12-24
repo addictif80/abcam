@@ -113,6 +113,43 @@ const badges = (page) => page.$$eval('.tile .badge', (els) => els.map((e) => e.t
   page.once('dialog', (d) => d.accept());
   await page.click('.pitem button[title="Supprimer"]'); await page.waitForTimeout(800);
   ok(await page.$('.pitem') === null, 'position supprimée');
+  // 6c. Patrouille : création par l'interface, exécution RÉELLE par nvr-core (horloge réelle), suspension manuelle puis reprise
+  for (const n of ['Entrée porte', 'Allée']) { await page.click('#psave'); await page.fill('#pname', n); await page.click('#pform button'); await page.waitForFunction((x) => [...document.querySelectorAll('.pitem')].some((i) => i.textContent.includes(x)), n); }
+  await page.waitForSelector('#patrolbox:not([hidden])');
+  await page.click('#patrolbox summary'); await page.fill('#rs_resume', '10'); await page.click('#rs_save'); await page.waitForTimeout(1000);   // reprise après 10 s (les actions précédentes viennent d'être manuelles)
+  await page.click('#pnew');
+  await page.fill('#pe_name', 'Ronde'); 
+  const selects = await page.$$('#pe_steps select'); await selects[1].selectOption({ index: 1 });
+  for (const d of await page.$$('#pe_steps input')) await d.fill('3');
+  await page.evaluate(() => { document.querySelectorAll('#pe_wins input[type=checkbox]').forEach((c) => { c.checked = true; }); const t = document.querySelectorAll('#pe_wins input[type=time]'); t[0].value = '00:00'; t[1].value = '23:59'; });
+  const g00 = state().goto.length;
+  await page.click('#pedit button:not([type])');
+  await page.waitForSelector('#patrollist .row');
+  ok((await page.textContent('#patrollist')).includes('Ronde (2 étapes)'), 'patrouille « Ronde » créée avec 2 étapes');
+  const waitFor = async (fn, ms) => { const end = Date.now() + ms; while (Date.now() < end) { if (fn()) return true; await page.waitForTimeout(400); } return false; };
+  ok(await waitFor(() => state().goto.length >= g00 + 2, 40000), 'nvr-core exécute la patrouille : au moins 2 positions rejointes automatiquement');
+  const seq = state().goto.slice(g00);
+  ok(seq.length >= 2 && seq[0] !== seq[1], 'les positions alternent selon les étapes : ' + seq.join(' → '));
+  await page.waitForFunction(() => document.getElementById('patrolstate').textContent.includes('En cours'), null, { timeout: 12000 }).catch(() => {});
+  ok((await page.textContent('#patrolstate')).includes('En cours'), 'état affiché : ' + (await page.textContent('#patrolstate')));
+  // délai de reprise court (10 s) pour l'essai
+  await page.fill('#rs_resume', '10'); await page.click('#rs_save'); await page.waitForTimeout(1500);
+  const MOVEID = await page.evaluate(() => document.getElementById('fulltitle').textContent);
+  await page.evaluate(() => fetch('/ptz/' + document.querySelector('.tile').dataset.id + '/move', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': document.querySelector('meta[name=csrf-token]').content }, body: JSON.stringify({ pan: 0.2 }) }));
+  await page.waitForTimeout(1500);
+  const gBefore = state().goto.length; const t0 = Date.now();
+  await page.waitForTimeout(6000);
+  console.log('   [diag] gotos pendant la suspension :', JSON.stringify(state().goto.slice(gBefore)), 'caméra ouverte :', MOVEID);
+  ok(state().goto.length === gBefore, 'une commande manuelle suspend la patrouille (aucune position pendant 6 s)');
+  ok(await waitFor(() => state().goto.length > gBefore, 15000), 'la patrouille reprend après le délai (' + Math.round((Date.now() - t0) / 1000) + ' s après la commande)');
+  // désactivation : plus aucun déplacement
+  await page.click('#patrollist input[type=checkbox]'); await page.waitForTimeout(2500);
+  const gAfter = state().goto.length; await page.waitForTimeout(9000);
+  console.log('   [diag] gotos après désactivation :', JSON.stringify(state().goto.slice(gAfter)), '| état :', await page.textContent('#patrolstate'));
+  ok(state().goto.length === gAfter, 'patrouille désactivée : plus aucun déplacement');
+  page.once('dialog', (d) => d.accept());
+  await page.click('#patrollist .row:first-child button:last-child'); await page.waitForTimeout(800);
+  ok(await page.$('#patrollist .row') === null, 'patrouille supprimée');
   await page.click('#fullclose');
 
   // 7. Droits : un « viewer » sans caméra n'obtient aucun flux (même en connaissant l'adresse)

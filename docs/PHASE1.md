@@ -73,3 +73,20 @@ Quelles opérations ONVIF PTZ votre modèle accepte réellement (GetNodes, Conti
 
 ### Reste pour la phase 1 (lot 4b)
 Position de repos appliquée automatiquement, patrouilles (suite de positions, durée, vitesse, plages horaires, plusieurs par caméra), suspension par commande manuelle puis reprise après délai, appel d'une position par un événement.
+
+## Lot 4b : patrouilles, position de repos, appel par événement
+
+### Fait
+- **Patrouilles** : suite de positions (1 à 16 étapes), pause par étape (3 s à 1 h), vitesse (si la caméra l'accepte), plages horaires en **heure locale** (Europe/Paris, réglable `NVR_TIMEZONE`) avec plages de nuit à cheval sur minuit, **plusieurs patrouilles par caméra** (8 au plus ; la première, par identifiant, dont une plage est ouverte est active), activation/désactivation, modification, suppression.
+- **Exécution par `nvr-core`** (boucle d'une seconde) à partir d'un plan envoyé par Laravel à chaque changement et chaque minute. Les patrouilles survivent donc aux redémarrages (≤ 1 min pour se recharger).
+- **Prise en main** : toute commande manuelle (joystick, position, mémorisation) **suspend** la patrouille de cette caméra ; elle reprend `resume_s` secondes après la dernière commande (60 s par défaut, 10 s–1 h réglable).
+- **Position de repos** (★) : rejointe à la fin d'une plage et, si activé, après `rest_after_s` d'inactivité (une seule fois par prise en main).
+- **Appel par événement** : `POST /ptz/<id>/event {token, hold_s}` côté `nvr-core` appelle une position et garde la main `hold_s` secondes (branché sur les événements de la phase 2).
+- Une caméra qui ne répond plus : l'état passe à « Erreur caméra », nouvel essai espacé de 10 s (pas de boucle serrée).
+- Vitesse refusée par la caméra : on continue sans (comme pour la durée du mouvement continu).
+
+### Vérifié
+pytest 108 (horloge simulée : bornes des plages, minuit, changement d'heure, suspension/reprise, repos, erreurs, chevauchements) ; Pest 119 ; **essai navigateur de bout en bout avec le vrai `nvr-core`** : patrouille créée dans l'interface, positions alternées automatiquement, suspension par le joystick puis reprise 10 s après, désactivation, suppression. Défauts trouvés par cet essai : un bloc HTML manquant cassait tout le script (désormais un test vérifie que chaque élément manipulé existe), et des processus de test oubliés faussaient les mesures (script corrigé).
+
+### Non vérifié (vraie Tapo)
+Déplacement réel d'une position à l'autre (durée du trajet : 4 s supposées avant de compter la pause), acceptation de la vitesse, comportement du balayage sur 8 positions maximum, plages horaires sur plusieurs jours.

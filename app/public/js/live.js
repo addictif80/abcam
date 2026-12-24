@@ -131,7 +131,7 @@
     ptzNote(r.data.error ? 'PTZ indisponible : ' + r.data.error : '');
     ptzInfo = r.data; const c = r.data.caps;
     $('pad').hidden = !c.pan_tilt; $('zoombtns').hidden = !c.zoom; $('presetbox').hidden = !c.presets;
-    $('ptz').hidden = !(c.pan_tilt || c.zoom || c.presets || r.data.error); renderPresets();
+    $('ptz').hidden = !(c.pan_tilt || c.zoom || c.presets || r.data.error); renderPresets(); loadPatrols();
   }
   function renderPresets() {
     const box = $('plist'); box.replaceChildren(); if (!ptzInfo) return;
@@ -152,6 +152,72 @@
       box.append(item);
     });
   }
+  // ---- Patrouilles --------------------------------------------------------------------------------------------------------
+  const DAYS = ['Lun', 'Mar', 'Mer', 'Jeu', 'Ven', 'Sam', 'Dim'];
+  let patrolData = null, editingId = null;
+  const mk = (tag, props, ...kids) => { const e = document.createElement(tag); Object.assign(e, props || {}); kids.forEach((k) => e.append(k)); return e; };
+  const STATE_TXT = { running: ['En cours', 'ok'], suspended: ['Suspendue', 'warn'], outside: ['Hors plage', ''], error: ['Erreur caméra', 'bad'], idle: ['Aucune', ''], unknown: ['État inconnu', 'warn'] };
+  async function loadPatrols() {
+    if (!ptzCam || !ptzInfo || !ptzInfo.caps.presets) { $('patrolbox').hidden = true; return; }
+    const r = await api('GET', '/ptz/' + ptzCam + '/patrols'); if (!r.ok) return;
+    patrolData = r.data; $('patrolbox').hidden = false; renderPatrols();
+    $('rs_resume').value = r.data.settings.resume_s; $('rs_rest').value = r.data.settings.rest_after_s;
+  }
+  function renderPatrols() {
+    const st = patrolData.status || {}; const [t, c] = STATE_TXT[st.mode] || STATE_TXT.unknown;
+    $('patrolstate').className = 'badge ' + c; $('patrolstate').textContent = t + (st.mode === 'suspended' ? ' (' + st.resume_in + ' s)' : '') + (st.patrol ? ' · ' + st.patrol : '');
+    const box = $('patrollist'); box.replaceChildren();
+    patrolData.patrols.forEach((p) => {
+      const sw = mk('input', { type: 'checkbox', checked: p.enabled, style: 'width:auto;flex:0', title: 'Activer' });
+      sw.addEventListener('change', async () => { await api('POST', '/ptz/patrols/' + p.id + '/etat', { enabled: sw.checked }); loadPatrols(); });
+      const edit = mk('button', { className: 'sec sm', type: 'button', textContent: 'Modifier' }); edit.addEventListener('click', () => openEditor(p));
+      const del = mk('button', { className: 'sec sm', type: 'button', textContent: '✕' });
+      del.addEventListener('click', async () => { if (confirm('Supprimer la patrouille « ' + p.name + ' » ?')) { await api('POST', '/ptz/patrols/' + p.id + '/supprimer'); loadPatrols(); } });
+      box.append(mk('div', { className: 'row' }, sw, mk('span', { style: 'flex:3', textContent: p.name + ' (' + p.steps.length + ' étape' + (p.steps.length > 1 ? 's' : '') + ')' }), edit, del));
+    });
+  }
+  function presetSelect(sel) {
+    const s = mk('select', { style: 'flex:2' }); ptzInfo.presets.forEach((p) => s.append(new Option(p.name, p.id))); if (sel) s.value = sel; return s;
+  }
+  function addStep(step) {
+    const row = mk('div', { className: 'row' }); const s = presetSelect(step && step.preset_id);
+    const d = mk('input', { type: 'number', min: 3, max: 3600, value: step ? step.dwell_s : 15, style: 'flex:1', title: 'Pause (s)' });
+    const x = mk('button', { type: 'button', className: 'sec sm', textContent: '✕' }); x.addEventListener('click', () => row.remove());
+    row.append(s, d, mk('span', { className: 'muted', textContent: 's' }), x); $('pe_steps').append(row);
+  }
+  function addWin(w) {
+    const row = mk('div', { className: 'row' }); row.dataset.win = '1';
+    DAYS.forEach((n, i) => { const cb = mk('input', { type: 'checkbox', checked: w ? w.days.includes(i + 1) : i < 5, style: 'width:auto;flex:0' }); cb.dataset.day = i + 1; row.append(mk('label', { style: 'margin:0;font-weight:400;font-size:.8rem;display:flex;align-items:center;gap:.15rem' }, cb, n)); });
+    const a = mk('input', { type: 'time', value: w ? w.start : '08:00', style: 'flex:1' }), b = mk('input', { type: 'time', value: w ? w.end : '18:00', style: 'flex:1' });
+    const x = mk('button', { type: 'button', className: 'sec sm', textContent: '✕' }); x.addEventListener('click', () => row.remove());
+    row.append(a, mk('span', { textContent: '→' }), b, x); $('pe_wins').append(row);
+  }
+  function openEditor(p) {
+    if (!ptzInfo.presets.length) { alert('Mémorisez d\'abord au moins une position.'); return; }
+    editingId = p ? p.id : null; $('pe_name').value = p ? p.name : ''; $('pe_speed').value = p && p.speed ? String(p.speed) : '';
+    $('pe_steps').replaceChildren(); $('pe_wins').replaceChildren(); (p ? p.steps : [null, null]).forEach(addStep); (p ? p.windows : [null]).forEach(addWin);
+    $('pe_msg').textContent = ''; $('pedit').hidden = false;
+  }
+  $('pnew').addEventListener('click', () => openEditor(null));
+  $('pe_addstep').addEventListener('click', () => addStep(null)); $('pe_addwin').addEventListener('click', () => addWin(null));
+  $('pe_cancel').addEventListener('click', () => { $('pedit').hidden = true; });
+  $('pedit').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const body = {
+      id: editingId, name: $('pe_name').value.trim(), speed: $('pe_speed').value ? Number($('pe_speed').value) : null, enabled: true,
+      steps: [...$('pe_steps').children].map((r) => ({ preset_id: Number(r.querySelector('select').value), dwell_s: Number(r.querySelector('input').value) })),
+      windows: [...$('pe_wins').children].map((r) => ({ days: [...r.querySelectorAll('input[type=checkbox]')].filter((c) => c.checked).map((c) => Number(c.dataset.day)), start: r.querySelectorAll('input[type=time]')[0].value, end: r.querySelectorAll('input[type=time]')[1].value })),
+    };
+    const r = await api('POST', '/ptz/' + ptzCam + '/patrols', body);
+    if (!r.ok) { const errs = r.data && r.data.errors ? Object.values(r.data.errors).flat().join(' ') : ''; $('pe_msg').textContent = errs || (r.data && (r.data.message || r.data.error)) || 'Enregistrement impossible.'; return; }
+    $('pedit').hidden = true; loadPatrols();
+  });
+  $('rs_save').addEventListener('click', async () => {
+    const r = await api('POST', '/ptz/' + ptzCam + '/reglages', { resume_s: Number($('rs_resume').value), rest_after_s: Number($('rs_rest').value) });
+    if (!r.ok) alert('Réglages refusés : ' + ((r.data && r.data.message) || 'valeurs invalides')); 
+  });
+  setInterval(() => { if (ptzCam && ptzInfo && !$('patrolbox').hidden && !document.hidden) loadPatrols(); }, 5000);
+
   // Saisie du nom dans la page (pas de prompt() : il fait quitter le plein écran et il est peu adapté au mobile)
   $('psave').addEventListener('click', () => { $('pform').hidden = !$('pform').hidden; if (!$('pform').hidden) $('pname').focus(); });
   $('pform').addEventListener('submit', async (e) => {

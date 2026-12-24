@@ -233,3 +233,26 @@ def test_corps_json_vide_en_liste_accepte(tmp_path):
     for body, want in (("[]", "404"), ("{}", "404"), ("[1]", "400"), ("pas du json", "400")):
         r = sp.run(["curl", "-s", "-o", "/dev/null", "-w", "%{http_code}", "--unix-socket", str(sock), "-X", "POST", "http://x/ptz/9/stop", "-d", body], capture_output=True, text=True)
         assert r.stdout == want, (body, r.stdout)   # 404 = traité (caméra inconnue) ; 400 = JSON refusé
+
+
+def test_ptz_status_et_evenement_suspend_la_patrouille(tmp_path):
+    from nvr_core.patrol import parse_plan
+    c = FakePtzCamera()
+    try:
+        s = svc_with_cam(tmp_path, c.port)
+        s.patrols.set_plans({1: parse_plan({"patrols": [{"id": 1, "name": "Tour", "steps": [{"token": "p1", "dwell": 5}],
+                                                         "windows": [{"days": [1, 2, 3, 4, 5, 6, 7], "start": "00:00", "end": "23:59"}]}], "resume_s": 30})})
+        assert s.dispatch("GET", "/ptz/1/status", {})[1]["mode"] == "idle"
+        s.patrols.tick()
+        assert c.state["goto"] == ["p1"] and s.dispatch("GET", "/ptz/1/status", {})[1]["mode"] == "running"
+        # un événement appelle une position et garde la main 120 s
+        assert s.dispatch("POST", "/ptz/1/event", {"token": "alarm", "hold_s": 120})[0] == 200
+        assert c.state["goto"][-1] == "alarm"
+        s.patrols.tick()
+        st = s.dispatch("GET", "/ptz/1/status", {})[1]
+        assert st["mode"] == "suspended" and 100 <= st["resume_in"] <= 120
+        # une commande manuelle (joystick) suspend aussi
+        s.last_manual[1] = 0.0
+        assert s.dispatch("POST", "/ptz/1/move", {"pan": 0.2})[0] == 200 and s.last_manual[1] > 0
+    finally:
+        c.close()
