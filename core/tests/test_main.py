@@ -4,14 +4,13 @@ import threading
 import time
 
 from nvr_core import __main__ as m
+from nvr_core.api import Config, Service
 
 
 def test_sante_via_socket_unix(tmp_path, monkeypatch):
+    monkeypatch.setenv("NVR_STORAGE_ROOT", str(tmp_path / "pas-monte"))
     sock = tmp_path / "c.sock"
-    monkeypatch.setattr(m, "SOCKET", str(sock))
-    monkeypatch.setattr(m, "STORAGE_ROOT", str(tmp_path / "pas-monte"))
-    t = threading.Thread(target=m.serve, daemon=True)
-    t.start()
+    threading.Thread(target=m.serve, args=(Service(Config()), str(sock)), daemon=True).start()
     for _ in range(50):
         if sock.exists():
             break

@@ -1,10 +1,9 @@
-"""Rendu de la configuration go2rtc. Seules des sources RTSP construites ici sont possibles :
+"""Rendu de la configuration go2rtc (JSON en ligne). Seules des sources RTSP construites ici sont possibles :
 aucune chaîne libre (exec:, ffmpeg:, http:...) ne peut atteindre go2rtc."""
 import ipaddress
+import json
 import re
 from urllib.parse import quote
-
-import yaml
 
 CAM_NAME_RE = re.compile(r"^cam[0-9]{1,6}_(main|sub)$")
 RFC1918 = [ipaddress.ip_network(n) for n in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")]
@@ -70,7 +69,9 @@ def render_config(streams: dict[str, str], unix_socket: str, candidates: list[st
         "streams": clean,
         "log": {"level": "info", "format": "text"},
     }
-    return yaml.safe_dump(cfg, sort_keys=False, allow_unicode=True)
+    # JSON (YAML valide) commençant par « { » : go2rtc le prend comme configuration EN LIGNE, sans fichier. Il ne peut donc jamais
+    # recopier un flux créé à chaud (avec ses identifiants) dans un fichier de configuration (« config file disabled »).
+    return json.dumps(cfg, ensure_ascii=False)
 
 
 def detect_candidates(ip_addr_output: str) -> list[str]:

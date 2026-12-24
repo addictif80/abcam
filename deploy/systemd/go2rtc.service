@@ -11,8 +11,9 @@ RuntimeDirectory=nvr
 RuntimeDirectoryMode=0775
 RuntimeDirectoryPreserve=yes
 # Fail-closed : go2rtc ignore SILENCIEUSEMENT une config illisible et démarre avec ses défauts (API TCP 1984 ouverte).
-ExecStartPre=/usr/bin/test -r /var/lib/nvr/go2rtc/go2rtc.yaml
-ExecStart=/usr/local/bin/go2rtc -config /var/lib/nvr/go2rtc/go2rtc.yaml
+ExecStartPre=/usr/bin/test -r /var/lib/nvr/go2rtc/go2rtc.json
+# Le lanceur passe la configuration EN LIGNE à go2rtc (aucun fichier à écrire : voir core/nvr_core/go2rtc.py).
+ExecStart=/usr/local/lib/nvr/go2rtc-run
 Restart=always
 RestartSec=3
 NoNewPrivileges=yes

@@ -37,10 +37,9 @@ def test_flux_fausse_camera_via_go2rtc(tmp_path):
     cam = subprocess.Popen([str(ROOT / "tools/fake_camera.py"), "--go2rtc", BIN, "--port", "8564", "--workdir", str(tmp_path / "cam")],
                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     sock = tmp_path / "g.sock"
-    cfgp = tmp_path / "g.yaml"
-    cfgp.write_text(render_config({"cam1_main": "rtsp://127.0.0.1:8564/stream1", "cam1_sub": "rtsp://127.0.0.1:8564/stream2"},
+    cfg = (render_config({"cam1_main": "rtsp://127.0.0.1:8564/stream1", "cam1_sub": "rtsp://127.0.0.1:8564/stream2"},
                                   str(sock), ["127.0.0.1"], webrtc_port=18555, rtsp_listen="127.0.0.1:18554"))
-    g = subprocess.Popen([BIN, "-config", str(cfgp)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    g = subprocess.Popen([BIN, "-config", cfg], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
         assert wait_for(lambda: sock.exists()), "socket go2rtc absente"
         # L'API TCP ne doit PAS exister (seul le socket Unix) : ni 1984 par défaut, ni sur une autre interface.

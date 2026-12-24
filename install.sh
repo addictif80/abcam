@@ -34,7 +34,7 @@ for g in nvr-secrets nvr-stream; do getent group "$g" >/dev/null || groupadd --s
 for u in nvr-web nvr-core nvr-go2rtc; do
   id "$u" >/dev/null 2>&1 || useradd --system --no-create-home --shell /usr/sbin/nologin --user-group "$u"
 done
-usermod -aG nvr-secrets nvr-web; usermod -aG nvr-secrets,nvr-stream nvr-core; usermod -aG nvr-stream www-data
+usermod -aG nvr-secrets,nvr-core nvr-web; usermod -aG nvr-secrets,nvr-stream nvr-core; usermod -aG nvr-stream www-data
 
 install -d -m 0750 -o root -g nvr-secrets /etc/nvr /etc/nvr/secrets
 install -d -m 0750 -o root -g nvr-secrets /etc/nvr/secrets/keys
@@ -193,14 +193,21 @@ fi
 # --- Services -------------------------------------------------------------------------
 log "Services systemd"
 printf 'NVR_STORAGE_ROOT=%s\nNVR_REQUIRE_MOUNT=%s\n' "$STORAGE" "$REQUIRE_MOUNT" > /etc/nvr/core.env; chown root:nvr-core /etc/nvr/core.env; chmod 0640 /etc/nvr/core.env
-# Config go2rtc régénérée à chaque installation : elle ne contient aucun secret (les flux caméras sont poussés à chaud
-# par nvr-core via le socket Unix, jamais écrits sur disque). Groupe nvr-stream = groupe du service go2rtc.
-/opt/nvr/venv/bin/python -m nvr_core --init-go2rtc /var/lib/nvr/go2rtc/go2rtc.yaml.new
-chown nvr-core:nvr-stream /var/lib/nvr/go2rtc /var/lib/nvr/go2rtc/go2rtc.yaml.new
-chmod 0750 /var/lib/nvr/go2rtc; chmod 0640 /var/lib/nvr/go2rtc/go2rtc.yaml.new
+# Config go2rtc régénérée à chaque installation : aucun secret dedans (les flux caméras sont créés à chaud par nvr-core via le
+# socket Unix) et passée EN LIGNE à go2rtc par un lanceur, pour qu'il ne puisse jamais écrire d'identifiants dans un fichier.
+install -d -m 0755 /usr/local/lib/nvr
+cat > /usr/local/lib/nvr/go2rtc-run <<'RUN'
+#!/bin/sh
+exec /usr/local/bin/go2rtc -config "$(cat /var/lib/nvr/go2rtc/go2rtc.json)"
+RUN
+chmod 0755 /usr/local/lib/nvr/go2rtc-run
+/opt/nvr/venv/bin/python -m nvr_core --init-go2rtc /var/lib/nvr/go2rtc/go2rtc.json.new
+chown nvr-core:nvr-stream /var/lib/nvr/go2rtc /var/lib/nvr/go2rtc/go2rtc.json.new
+chmod 0750 /var/lib/nvr/go2rtc; chmod 0640 /var/lib/nvr/go2rtc/go2rtc.json.new
 GO2RTC_CHANGED=0
-cmp -s /var/lib/nvr/go2rtc/go2rtc.yaml.new /var/lib/nvr/go2rtc/go2rtc.yaml 2>/dev/null || GO2RTC_CHANGED=1
-mv /var/lib/nvr/go2rtc/go2rtc.yaml.new /var/lib/nvr/go2rtc/go2rtc.yaml
+cmp -s /var/lib/nvr/go2rtc/go2rtc.json.new /var/lib/nvr/go2rtc/go2rtc.json 2>/dev/null || GO2RTC_CHANGED=1
+mv /var/lib/nvr/go2rtc/go2rtc.json.new /var/lib/nvr/go2rtc/go2rtc.json
+rm -f /var/lib/nvr/go2rtc/go2rtc.yaml   # ancien format
 for f in "$SRC"/deploy/systemd/*; do install -m 0644 "$f" /etc/systemd/system/; done
 systemctl daemon-reload
 systemctl enable --now go2rtc nvr-core nvr-queue nvr-scheduler.timer nvr-apply.path >/dev/null

@@ -1,5 +1,5 @@
 import pytest
-import yaml
+import json as yaml
 
 from nvr_core.go2rtc import InvalidCamera, build_rtsp_url, render_config, stream_name
 
@@ -30,7 +30,7 @@ def test_config_exec_impossible():
 
 
 def test_config_rendue():
-    cfg = yaml.safe_load(render_config({stream_name(3, "sub"): "rtsp://u:p@192.168.1.2:554/stream2"},
+    cfg = yaml.loads(render_config({stream_name(3, "sub"): "rtsp://u:p@192.168.1.2:554/stream2"},
                                        "/run/nvr/g.sock", ["192.168.1.50", "100.64.0.5"]))
     assert cfg["api"]["unix_listen"] == "/run/nvr/g.sock"
     assert "/api/ws" in cfg["api"]["allow_paths"] and "/api/config" not in cfg["api"]["allow_paths"]
@@ -62,5 +62,5 @@ def test_ip_documentation_refusee():
 
 
 def test_api_tcp_desactivee():
-    cfg = yaml.safe_load(render_config({}, "/run/nvr/g.sock", []))
+    cfg = yaml.loads(render_config({}, "/run/nvr/g.sock", []))
     assert cfg["api"]["listen"] == ""
