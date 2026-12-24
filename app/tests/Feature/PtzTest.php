@@ -195,3 +195,28 @@ it('la synchronisation des caméras n\'est pas lancée en arrière-plan (service
     $ev = collect(app(\Illuminate\Console\Scheduling\Schedule::class)->events())->first(fn ($e) => str_contains((string) $e->command, 'nvr:sync-cameras'));
     expect($ev)->not->toBeNull()->and($ev->runInBackground)->toBeFalse()->and($ev->expression)->toBe('* * * * *');
 });
+
+it('les limites de débit des routes sont indépendantes (le joystick ne bloque pas la mémorisation d\'une position)', function () {
+    ($this->as)($this->user);
+    $id = $this->cam->id;
+    $this->core->replies['POST /ptz/'.$id.'/preset'] = [200, ['token' => 'p1']];
+    $this->core->replies['GET /camera/'.$id.'/frame'] = [502, ['error' => 'x']];
+    for ($i = 0; $i < 40; $i++) {                                    // bien plus que la limite des positions (20 par minute)
+        $this->postJson("/ptz/$id/move", ['pan' => 0.1])->assertOk();
+    }
+    $this->postJson("/ptz/$id/presets", ['name' => 'Toujours possible'])->assertCreated();
+});
+
+it('chaque route a son propre compteur de limite (aucun préfixe partagé)', function () {
+    $prefixes = [];
+    foreach (app('router')->getRoutes() as $r) {
+        foreach ($r->gatherMiddleware() as $m) {
+            if (is_string($m) && str_starts_with($m, 'throttle:')) {
+                $parts = explode(',', substr($m, 9));
+                expect(count($parts))->toBeGreaterThanOrEqual(3, "route {$r->uri()} : la limite doit avoir un préfixe propre");
+                $prefixes[] = $parts[2];
+            }
+        }
+    }
+    expect($prefixes)->not->toBeEmpty()->and(count($prefixes))->toBe(count(array_unique($prefixes)));
+});

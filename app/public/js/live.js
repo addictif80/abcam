@@ -109,7 +109,13 @@
       ptzCur = { pan: dz(x), tilt: dz(-y), zoom: 0 };
     };
     pad.addEventListener('pointerdown', (e) => { active = true; pad.setPointerCapture(e.pointerId); upd(e); ptzStart(); e.preventDefault(); });
-    pad.addEventListener('pointermove', (e) => { if (!active) return; upd(e); if (Date.now() - lastSend > 150) { lastSend = Date.now(); ptzSend(); } });
+    // Envoi immédiat seulement si la direction change nettement (et au plus 4 fois par seconde) ; le renouvellement régulier fait le reste.
+    let sent = { pan: 0, tilt: 0 };
+    pad.addEventListener('pointermove', (e) => {
+      if (!active) return; upd(e);
+      const changed = Math.hypot(ptzCur.pan - sent.pan, ptzCur.tilt - sent.tilt) > 0.25;
+      if (changed && Date.now() - lastSend > 250) { lastSend = Date.now(); sent = { pan: ptzCur.pan, tilt: ptzCur.tilt }; ptzSend(); }
+    });
     const end = () => { active = false; ptzEnd(); };
     ['pointerup', 'pointercancel', 'lostpointercapture'].forEach((t) => pad.addEventListener(t, end));
     [['zin', 0.6], ['zout', -0.6]].forEach(([id, z]) => {

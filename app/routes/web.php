@@ -19,26 +19,26 @@ Route::get('/internal/auth/stream', \App\Http\Controllers\StreamAuthController::
 
 Route::middleware([EnsureInstalled::class])->group(function () {
     Route::get('/installation', [SetupController::class, 'show']);
-    Route::post('/installation/jeton', [SetupController::class, 'unlock'])->middleware('throttle:5,1');
-    Route::post('/installation/terminer', [SetupController::class, 'finish'])->middleware('throttle:10,1');
+    Route::post('/installation/jeton', [SetupController::class, 'unlock'])->middleware('throttle:5,1,setup-token:');
+    Route::post('/installation/terminer', [SetupController::class, 'finish'])->middleware('throttle:10,1,setup-finish:');
 
     Route::get('/connexion', [AuthController::class, 'showLogin'])->name('login');
-    Route::post('/connexion', [AuthController::class, 'login'])->middleware('throttle:30,1');
+    Route::post('/connexion', [AuthController::class, 'login'])->middleware('throttle:30,1,login-pw:');
     Route::get('/connexion/code', [AuthController::class, 'showCode']);
-    Route::post('/connexion/code', [AuthController::class, 'verifyCode'])->middleware('throttle:30,1');
+    Route::post('/connexion/code', [AuthController::class, 'verifyCode'])->middleware('throttle:30,1,login-code:');
 
     Route::middleware([RequireAuth::class])->group(function () {
         Route::get('/', [\App\Http\Controllers\LiveController::class, 'index']);
         Route::get('/live/layouts', [\App\Http\Controllers\LiveController::class, 'layouts']);
-        Route::post('/live/layouts', [\App\Http\Controllers\LiveController::class, 'save'])->middleware('throttle:30,1');
+        Route::post('/live/layouts', [\App\Http\Controllers\LiveController::class, 'save'])->middleware('throttle:30,1,layout-save:');
         Route::post('/live/layouts/{id}/supprimer', [\App\Http\Controllers\LiveController::class, 'destroy'])->whereNumber('id');
 
         Route::prefix('ptz')->controller(\App\Http\Controllers\PtzController::class)->group(function () {
             Route::get('/{camera}/info', 'info');
-            Route::post('/{camera}/move', 'move')->middleware('throttle:300,1');
-            Route::post('/{camera}/stop', 'stop')->middleware('throttle:300,1');
-            Route::post('/{camera}/presets', 'storePreset')->middleware('throttle:20,1');
-            Route::post('/presets/{preset}/goto', 'goto')->whereNumber('preset')->middleware('throttle:60,1');
+            Route::post('/{camera}/move', 'move')->middleware('throttle:300,1,ptz-move:');
+            Route::post('/{camera}/stop', 'stop')->middleware('throttle:300,1,ptz-stop:');
+            Route::post('/{camera}/presets', 'storePreset')->middleware('throttle:20,1,ptz-preset:');
+            Route::post('/presets/{preset}/goto', 'goto')->whereNumber('preset')->middleware('throttle:60,1,ptz-goto:');
             Route::post('/presets/{preset}/supprimer', 'deletePreset')->whereNumber('preset');
             Route::post('/presets/{preset}/repos', 'setRest')->whereNumber('preset');
             Route::get('/presets/{preset}/thumb', 'thumb')->whereNumber('preset');
@@ -46,11 +46,11 @@ Route::middleware([EnsureInstalled::class])->group(function () {
 
         Route::middleware('role:admin')->prefix('cameras')->controller(\App\Http\Controllers\CameraController::class)->group(function () {
             Route::get('/', 'index');
-            Route::post('/scan', 'scanStart')->middleware('throttle:10,1');
+            Route::post('/scan', 'scanStart')->middleware('throttle:10,1,cam-scan:');
             Route::get('/scan/{id}', 'scanGet');
-            Route::post('/probe', 'probe')->middleware('throttle:60,1');
-            Route::post('/snapshot', 'snapshot')->middleware('throttle:30,1');
-            Route::post('/', 'store')->middleware('throttle:20,1');
+            Route::post('/probe', 'probe')->middleware('throttle:60,1,cam-probe:');
+            Route::post('/snapshot', 'snapshot')->middleware('throttle:30,1,cam-snap:');
+            Route::post('/', 'store')->middleware('throttle:20,1,cam-store:');
             Route::post('/{camera}/supprimer', 'destroy');
             Route::post('/{camera}/ip', 'updateIp');
         });
