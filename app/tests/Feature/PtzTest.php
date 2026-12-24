@@ -161,3 +161,15 @@ it('info : une lecture des capacités qui échoue est signalée et jamais mise e
     $r = $this->getJson("/ptz/$id/info")->assertOk()->json();
     expect($r['error'])->toBeNull()->and($r['caps']['pan_tilt'])->toBeTrue();
 });
+
+
+it('respecte la limite de positions annoncée par la caméra (8)', function () {
+    ($this->as)($this->user);
+    $id = $this->cam->id;
+    $this->cam->update(['capabilities' => ['pan_tilt' => true, 'zoom' => false, 'presets' => true, 'max_presets' => 8, 'home' => false]]);
+    for ($i = 0; $i < 8; $i++) {
+        DB::table('ptz_presets')->insert(['camera_id' => $id, 'name' => "P$i", 'token' => "t$i", 'created_at' => now(), 'updated_at' => now()]);
+    }
+    $this->postJson("/ptz/$id/presets", ['name' => 'Neuvième'])->assertStatus(422)->assertJsonFragment(['message' => 'Nombre maximal de positions atteint (8 pour cette caméra).']);
+    expect($this->core->calls)->toBeEmpty();
+});

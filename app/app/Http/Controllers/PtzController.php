@@ -69,7 +69,9 @@ class PtzController extends Controller
         $this->authorizePtz($request, $camera);
         $d = $request->validate(['name' => ['required', 'string', 'min:1', 'max:40', 'not_regex:/[<>\x00-\x1f]/']]);
         $name = trim($d['name']);
-        abort_if(DB::table('ptz_presets')->where('camera_id', $camera->id)->count() >= self::MAX_PRESETS, 422, 'Nombre maximal de positions atteint ('.self::MAX_PRESETS.').');
+        // Limite : celle annoncée par la caméra (8 sur certains modèles) sans dépasser notre plafond.
+        $limit = min(self::MAX_PRESETS, (int) (($camera->capabilities['max_presets'] ?? 0) ?: self::MAX_PRESETS));
+        abort_if(DB::table('ptz_presets')->where('camera_id', $camera->id)->count() >= $limit, 422, "Nombre maximal de positions atteint ($limit pour cette caméra).");
         abort_if(DB::table('ptz_presets')->where('camera_id', $camera->id)->where('name', $name)->exists(), 422, 'Une position porte déjà ce nom.');
 
         [$code, $res] = $this->call(fn () => $this->core->post("/ptz/{$camera->id}/preset", ['name' => $name]));
