@@ -28,7 +28,10 @@ Route::middleware([EnsureInstalled::class])->group(function () {
     Route::post('/connexion/code', [AuthController::class, 'verifyCode'])->middleware('throttle:30,1');
 
     Route::middleware([RequireAuth::class])->group(function () {
-        Route::get('/', fn () => view('home'));
+        Route::get('/', [\App\Http\Controllers\LiveController::class, 'index']);
+        Route::get('/live/layouts', [\App\Http\Controllers\LiveController::class, 'layouts']);
+        Route::post('/live/layouts', [\App\Http\Controllers\LiveController::class, 'save'])->middleware('throttle:30,1');
+        Route::post('/live/layouts/{id}/supprimer', [\App\Http\Controllers\LiveController::class, 'destroy'])->whereNumber('id');
 
         Route::middleware('role:admin')->prefix('cameras')->controller(\App\Http\Controllers\CameraController::class)->group(function () {
             Route::get('/', 'index');

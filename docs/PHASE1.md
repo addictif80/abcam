@@ -39,3 +39,21 @@ pytest 61 (dont go2rtc réel : ajout / modification / suppression / redémarrage
 
 ### Non vérifié (à tester avec vos caméras)
 Réponses réelles des Tapo (WS-Discovery, chemins `stream1`/`stream2`, Digest RTSP, ONVIF port 2020 avec le compte caméra), multicast dans le conteneur, rendu mobile de la page, unité `nvr-core` sous durcissement systemd.
+
+## Lot 3 : direct (grille, lecteur WebRTC → MSE, dispositions)
+
+### Fait
+- Page d'accueil = **Direct** : grille de 1, 4, 6, 9 ou 16 cases avec pagination, flux **secondaire en grille**, **principal** en plein écran et quand une seule case est affichée, état de chaque caméra (Connexion / Direct / Direct (MSE) / Hors ligne).
+- Lecteur maison (`public/js/player.js`, API navigateur standard, aucun codec ni serveur de flux écrit par nous) : **WebRTC d'abord** (média direct vers `IP:8555`), **repli automatique en MSE sur 443** après 5 s (puis WebRTC suspendu 5 min), reconnexion progressive, détection d'un flux figé, arrêt des flux quand l'onglet est caché.
+- Dispositions enregistrées **par utilisateur** (nom, taille, ordre), réorganisation en touchant deux cases (ou glisser-déposer au bureau), limite de 20, caméras sans droit retirées à chaque lecture.
+- `window.NvrLive.highlight(id)` : mise en évidence de la case d'une caméra (sera appelée par les événements de la phase 2).
+- Contrôle d'origine du WebSocket : l'origine doit être l'hôte demandé ou le domaine configuré.
+
+### Vérifié (navigateur Chromium réel, Nginx + PHP-FPM + go2rtc + fausse caméra H.264 : `tools/e2e/run.sh`)
+WebRTC : image décodée, flux 640 px en grille ; repli MSE : image décodée ; plein écran : flux 1280 px ; une case = principal ; permutation, enregistrement et rechargement d'une disposition ; pagination ; mise en évidence ; un « viewer » sans droit n'obtient ni liste ni WebSocket. Pest : 85 tests.
+
+### Non vérifié (à tester chez vous)
+WebRTC réel depuis un téléphone sur le Wi-Fi / sous Tailscale vers `IP:8555` ; repli MSE depuis Internet (4G sans Tailscale) via NPM ; flux H.264 réel de la Tapo ; latence ; Safari/iOS (ManagedMediaSource, jamais essayé) ; glisser-déposer tactile (seule la permutation par toucher est testée).
+
+### Notes de sécurité découvertes
+go2rtc crée un flux **à la volée** pour toute valeur `src` qui n'est pas un nom connu (SSRF possible). Nginx ne lui transmet donc que le nom `camN_(main|sub)` validé et autorisé (variable unique) ; ne jamais élargir cette liste blanche.

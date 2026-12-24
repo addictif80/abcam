@@ -28,7 +28,7 @@ class StreamAuthController extends Controller
         }
         // Anti-détournement de WebSocket inter-sites : si une origine est annoncée, elle doit être le domaine du panel.
         $origin = (string) $request->header('Origin');
-        if ($origin !== '' && ! $this->originAllowed($origin)) {
+        if ($origin !== '' && ! $this->originAllowed($origin, (string) $request->header('Host'))) {
             Audit::record('stream_denied', $user->id, $user->login, 'origine '.substr($origin, 0, 100));
 
             return response('', 403);
@@ -42,11 +42,16 @@ class StreamAuthController extends Controller
         return response('', 204);
     }
 
-    private function originAllowed(string $origin): bool
+    /** L'origine doit être le site lui-même : l'hôte réellement demandé (en-tête Host) ou le domaine configuré. */
+    private function originAllowed(string $origin, string $requestHost): bool
     {
         $host = parse_url($origin, PHP_URL_HOST);
+        if (! is_string($host) || $host === '') {
+            return false;
+        }
+        $requested = parse_url('//'.$requestHost, PHP_URL_HOST);
         $domain = Settings::get('domain');
 
-        return is_string($host) && $domain !== null && strcasecmp($host, $domain) === 0;
+        return (is_string($requested) && strcasecmp($host, $requested) === 0) || ($domain !== null && strcasecmp($host, $domain) === 0);
     }
 }

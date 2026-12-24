@@ -1,0 +1,139 @@
+'use strict';
+(function () {
+  const root = document.getElementById('live');
+  if (!root || !document.getElementById('grid')) return;
+  const csrf = document.querySelector('meta[name="csrf-token"]').content;
+  const $ = (id) => document.getElementById(id);
+  const cams = JSON.parse(root.dataset.cameras);
+  const byId = new Map(cams.map((c) => [c.id, c]));
+  let layouts = JSON.parse(root.dataset.layouts);
+  const saved = (() => { try { return JSON.parse(localStorage.getItem('nvr.live') || '{}'); } catch (e) { return {}; } })();
+
+  let size = [1, 4, 6, 9, 16].includes(saved.size) ? saved.size : (cams.length === 1 ? 1 : 4);
+  let layoutId = saved.layoutId || '';
+  let order = cams.map((c) => c.id);
+  let page = 0, editing = false, selected = null, players = [], fullPlayer = null;
+
+  const STATES = { connecting: ['Connexion…', 'warn'], webrtc: ['Direct', 'ok'], mse: ['Direct (MSE)', 'ok'], offline: ['Hors ligne', 'bad'] };
+  const badge = (el, s) => { const [t, c] = STATES[s] || STATES.connecting; el.textContent = t; el.className = 'badge ' + c; };
+  const api = async (method, url, body) => {
+    const r = await fetch(url, { method, headers: { 'X-CSRF-TOKEN': csrf, 'Accept': 'application/json', 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined, credentials: 'same-origin' });
+    return { ok: r.ok, data: await r.json().catch(() => null) };
+  };
+  const persist = () => localStorage.setItem('nvr.live', JSON.stringify({ size, layoutId }));
+
+  function applyLayout() {
+    const l = layouts.find((x) => String(x.id) === String(layoutId));
+    const all = cams.map((c) => c.id);
+    if (l) { size = l.size; order = l.cells.filter((i) => byId.has(i)).concat(all.filter((i) => !l.cells.includes(i))); }
+    else order = all;
+    page = 0;
+  }
+  function fillLayoutSelect() {
+    const sel = $('layouts'); sel.replaceChildren(new Option('Disposition par défaut', ''));
+    layouts.forEach((l) => sel.append(new Option(l.name, l.id)));
+    if (!layouts.some((l) => String(l.id) === String(layoutId))) layoutId = '';
+    sel.value = layoutId; $('del').hidden = !layoutId; $('size').value = String(size);
+  }
+
+  function cols() { return size === 1 ? 1 : size === 4 ? 2 : size === 6 ? (window.innerWidth >= 700 ? 3 : 2) : size === 9 ? 3 : 4; }
+
+  function stopGrid() { players.forEach((p) => p.stop()); players = []; }
+
+  function render() {
+    stopGrid();
+    const grid = $('grid'); grid.replaceChildren();
+    const pages = Math.max(1, Math.ceil(order.length / size)); page = Math.min(page, pages - 1);
+    grid.style.gridTemplateColumns = 'repeat(' + cols() + ', minmax(0, 1fr))';
+    order.slice(page * size, page * size + size).forEach((id) => {
+      const cam = byId.get(id);
+      const v = document.createElement('video'); v.muted = true; v.autoplay = true; v.playsInline = true; v.disablePictureInPicture = true; v.setAttribute('playsinline', '');
+      const name = document.createElement('span'); name.textContent = cam.name;
+      const st = document.createElement('span'); st.className = 'badge'; badge(st, 'connecting');
+      const lbl = document.createElement('div'); lbl.className = 'lbl'; lbl.append(name, st);
+      const tile = document.createElement('div'); tile.className = 'tile' + (editing ? ' editing' : ''); tile.dataset.id = id; tile.setAttribute('role', 'listitem');
+      tile.append(v, lbl);
+      tile.addEventListener('click', () => onTile(id));
+      if (editing) {
+        tile.draggable = true;
+        tile.addEventListener('dragstart', (e) => { e.dataTransfer.setData('text/plain', String(id)); });
+        tile.addEventListener('dragover', (e) => e.preventDefault());
+        tile.addEventListener('drop', (e) => { e.preventDefault(); swap(Number(e.dataTransfer.getData('text/plain')), id); });
+      }
+      if (id === selected) tile.classList.add('sel');
+      grid.append(tile);
+      // Flux secondaire en grille ; principal si une seule case ou si la case est grande.
+      const kind = (size === 1 || tile.clientWidth >= 900) ? 'main' : 'sub';
+      const p = new window.NvrPlayer.LivePlayer(v, id, kind, (s) => badge(st, s));
+      players.push(p); if (!document.hidden && $('full').hidden) p.start();
+    });
+    $('page').textContent = 'Page ' + (page + 1) + ' / ' + pages;
+    $('prev').disabled = page === 0; $('next').disabled = page >= pages - 1;
+    $('edit').textContent = editing ? 'Terminer' : 'Réorganiser';
+    persist();
+  }
+
+  function swap(a, b) {
+    const i = order.indexOf(a), j = order.indexOf(b);
+    if (i < 0 || j < 0 || i === j) return;
+    [order[i], order[j]] = [order[j], order[i]]; selected = null; render();
+  }
+  function onTile(id) {
+    if (editing) { if (selected === null) { selected = id; render(); } else if (selected === id) { selected = null; render(); } else swap(selected, id); return; }
+    openFull(id);
+  }
+
+  function openFull(id) {
+    stopGrid(); $('full').hidden = false; $('fulltitle').textContent = byId.get(id).name;
+    const v = $('fullvideo'); const st = $('fullstate'); badge(st, 'connecting');
+    fullPlayer = new window.NvrPlayer.LivePlayer(v, id, 'main', (s) => badge(st, s)); fullPlayer.start();
+    if ($('full').requestFullscreen) $('full').requestFullscreen().catch(() => {});
+  }
+  function closeFull() {
+    if (fullPlayer) { fullPlayer.stop(); fullPlayer = null; }
+    $('full').hidden = true;
+    if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+    render();
+  }
+  $('fullclose').addEventListener('click', closeFull);
+  document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement && !$('full').hidden) closeFull(); });
+
+  $('size').addEventListener('change', (e) => { size = Number(e.target.value); page = 0; render(); });
+  $('layouts').addEventListener('change', (e) => { layoutId = e.target.value; applyLayout(); fillLayoutSelect(); render(); });
+  $('edit').addEventListener('click', () => { editing = !editing; selected = null; render(); });
+  $('prev').addEventListener('click', () => { page = Math.max(0, page - 1); render(); });
+  $('next').addEventListener('click', () => { page += 1; render(); });
+  $('save').addEventListener('click', async () => {
+    const cur = layouts.find((l) => String(l.id) === String(layoutId));
+    const name = (prompt('Nom de la disposition', cur ? cur.name : '') || '').trim();
+    if (!name) return;
+    const r = await api('POST', '/live/layouts', { name, size, cells: order });
+    if (!r.ok) { alert((r.data && r.data.message) || 'Enregistrement impossible.'); return; }
+    layouts = r.data; layoutId = (layouts.find((l) => l.name === name) || {}).id || ''; fillLayoutSelect(); render();
+  });
+  $('del').addEventListener('click', async () => {
+    if (!layoutId || !confirm('Supprimer cette disposition ?')) return;
+    const r = await api('POST', '/live/layouts/' + layoutId + '/supprimer');
+    if (r.ok) { layouts = r.data; layoutId = ''; applyLayout(); fillLayoutSelect(); render(); }
+  });
+
+  // Économie de bande passante : flux coupés quand l'onglet est caché plus de 15 s.
+  let hideTimer = null;
+  document.addEventListener('visibilitychange', () => {
+    clearTimeout(hideTimer);
+    if (document.hidden) hideTimer = setTimeout(() => { players.forEach((p) => p.stop()); if (fullPlayer) fullPlayer.stop(); }, 15000);
+    else if ($('full').hidden) render(); else if (fullPlayer) fullPlayer.start();
+  });
+  window.addEventListener('resize', (() => { let t; return () => { clearTimeout(t); t = setTimeout(() => { if ($('full').hidden) render(); }, 300); }; })());
+
+  /** Mise en évidence de la case d'une caméra où un événement vient d'être détecté (appelée par les événements, phase 2). */
+  function highlight(camId) {
+    const i = order.indexOf(Number(camId)); if (i < 0) return;
+    if (Math.floor(i / size) !== page && $('full').hidden) { page = Math.floor(i / size); render(); }
+    const t = document.querySelector('.tile[data-id="' + Number(camId) + '"]');
+    if (t) { t.classList.add('hl'); setTimeout(() => t.classList.remove('hl'), 8000); }
+  }
+  window.NvrLive = { highlight };
+
+  applyLayout(); if (!layoutId) { /* garde la taille mémorisée */ } fillLayoutSelect(); $('size').value = String(size); render();
+})();

@@ -89,6 +89,9 @@ it('auth_request : refuse une origine étrangère, accepte le domaine du panel',
     streamAuth("cam{$this->cam->id}_main", 'https://evil.example.org')->assertForbidden();
     streamAuth("cam{$this->cam->id}_main", 'https://cam.exemple.fr.evil.org')->assertForbidden();
     streamAuth("cam{$this->cam->id}_main", 'https://cam.exemple.fr')->assertNoContent();
+    // Accès par un autre nom du même site (en-tête Host) : accepté ; origine d'un autre site : refusée
+    test()->withHeaders(['X-Stream-Src' => "cam{$this->cam->id}_main", 'Origin' => 'https://nvr.tailnet.ts.net'])->get('https://nvr.tailnet.ts.net/internal/auth/stream')->assertNoContent();
+    test()->withHeaders(['X-Stream-Src' => "cam{$this->cam->id}_main", 'Origin' => 'https://evil.example.org'])->get('https://nvr.tailnet.ts.net/internal/auth/stream')->assertForbidden();
 });
 
 it('auth_request : coupe immédiatement un compte désactivé', function () {
