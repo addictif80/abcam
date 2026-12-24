@@ -163,7 +163,7 @@ class Service:
             return 404, {"error": "caméra inconnue du service (synchronisation en attente ?)"}
         with cl.lock:
             if action == "caps" and method == "GET":
-                return 200, cl.capabilities()
+                return 200, cl.capabilities()      # OnvifError -> 502 : l'appelant sait que la lecture a échoué (≠ « aucune capacité »)
             if action == "presets" and method == "GET":
                 return 200, {"presets": cl.presets()}
             if method != "POST":

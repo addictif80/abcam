@@ -28,19 +28,25 @@ class PtzController extends Controller
         abort_unless(CameraAccess::can($request->user(), $camera->id, 'view'), 403);
         $can = CameraAccess::can($request->user(), $camera->id, 'ptz');
         $caps = ['pan_tilt' => false, 'zoom' => false, 'presets' => false, 'max_presets' => 0, 'home' => false];
+        $error = null;
         if ($can) {
-            $caps = Cache::remember('ptz.caps.'.$camera->id, 600, function () use ($camera) {
+            $caps = Cache::remember('ptz.caps.'.$camera->id, 600, function () use ($camera, &$error) {
                 [$code, $d] = $this->call(fn () => $this->core->get("/ptz/{$camera->id}/caps"));
+                if ($code !== 200) {
+                    $error = (string) ($d['error'] ?? 'erreur '.$code);   // un échec n'est JAMAIS mis en cache
 
-                return $code === 200 ? $d : null;
+                    return null;
+                }
+
+                return $d;
             }) ?? $caps;
-            if ($caps !== $camera->capabilities) {
+            if ($error === null && $caps !== $camera->capabilities) {
                 $camera->forceFill(['capabilities' => $caps])->save();
             }
         }
         $presets = DB::table('ptz_presets')->where('camera_id', $camera->id)->orderBy('name')->get(['id', 'name', 'is_rest', 'has_thumb']);
 
-        return response()->json(['can_ptz' => $can, 'caps' => $caps, 'presets' => $presets]);
+        return response()->json(['can_ptz' => $can, 'caps' => $caps, 'presets' => $presets, 'error' => $error]);
     }
 
     public function move(Request $request, Camera $camera): JsonResponse

@@ -101,6 +101,7 @@ install -d -m 0750 -o nvr-web -g nvr-web "$APP/storage" "$APP/bootstrap/cache"
 chown -R nvr-web:nvr-web "$APP/storage" "$APP/bootstrap/cache"
 (cd "$APP" && COMPOSER_ALLOW_SUPERUSER=1 composer install --no-dev --no-interaction --optimize-autoloader --quiet)
 chmod -R go=rX "$SRC/app/vendor"
+chown -R nvr-web:nvr-web "$APP/bootstrap/cache" "$APP/storage"   # composer (root) y a créé des fichiers
 if [ ! -f /etc/nvr/app.env ]; then
   cat > /etc/nvr/app.env <<ENV
 APP_NAME=NVR

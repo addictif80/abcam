@@ -148,3 +148,16 @@ it('nvr-core injoignable : erreur claire, rien de créé', function () {
     $this->postJson("/ptz/{$this->cam->id}/presets", ['name' => 'A'])->assertStatus(503);
     expect(DB::table('ptz_presets')->count())->toBe(0);
 });
+
+
+it('info : une lecture des capacités qui échoue est signalée et jamais mise en cache', function () {
+    ($this->as)($this->user);
+    $id = $this->cam->id;
+    $this->core->replies['GET /ptz/'.$id.'/caps'] = [502, ['error' => 'caméra injoignable ou réponse invalide']];
+    $r = $this->getJson("/ptz/$id/info")->assertOk()->json();
+    expect($r['error'])->toBe('caméra injoignable ou réponse invalide')->and($r['caps']['pan_tilt'])->toBeFalse();
+    // la caméra revient : la lecture suivante réussit (rien n'a été mémorisé)
+    $this->core->replies['GET /ptz/'.$id.'/caps'] = [200, ['pan_tilt' => true, 'zoom' => false, 'presets' => true, 'max_presets' => 8, 'home' => false]];
+    $r = $this->getJson("/ptz/$id/info")->assertOk()->json();
+    expect($r['error'])->toBeNull()->and($r['caps']['pan_tilt'])->toBeTrue();
+});

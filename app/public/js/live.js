@@ -117,9 +117,10 @@
     $('ptz').hidden = true; ptzInfo = null; ptzCam = id;
     const r = await api('GET', '/ptz/' + id + '/info');
     if (!r.ok || ptzCam !== id || !r.data.can_ptz) return;
+    $('ptzerr').textContent = r.data.error ? 'PTZ indisponible : ' + r.data.error : '';
     ptzInfo = r.data; const c = r.data.caps;
     $('pad').hidden = !c.pan_tilt; $('zoombtns').hidden = !c.zoom; $('presetbox').hidden = !c.presets;
-    $('ptz').hidden = !(c.pan_tilt || c.zoom || c.presets); renderPresets();
+    $('ptz').hidden = !(c.pan_tilt || c.zoom || c.presets || r.data.error); renderPresets();
   }
   function renderPresets() {
     const box = $('plist'); box.replaceChildren(); if (!ptzInfo) return;

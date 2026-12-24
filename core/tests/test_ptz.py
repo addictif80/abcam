@@ -111,3 +111,17 @@ def test_ne_suit_pas_une_adresse_de_service_vers_un_autre_hote():
         assert c.state["moves"] and all(p.startswith("/onvif/") for p, _ in c.log)
     finally:
         c.close()
+
+
+def test_echec_de_lecture_des_capacites_non_memorise():
+    """Une erreur passagère ne doit pas masquer le PTZ jusqu'au redémarrage du service."""
+    import socket
+    s = socket.socket(); s.bind(("127.0.0.1", 0)); port = s.getsockname()[1]; s.close()
+    cl = OnvifClient("127.0.0.1", port, "cam", "secret", timeout=0.5)
+    with pytest.raises(OnvifError):
+        cl.capabilities()
+    c = FakePtzCamera(port=port)                       # la caméra revient
+    try:
+        assert cl.capabilities()["pan_tilt"] is True
+    finally:
+        c.close()

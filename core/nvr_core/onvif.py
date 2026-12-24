@@ -84,6 +84,7 @@ class OnvifClient:
         self._paths: dict[str, str] | None = None
         self._profile: str | None = None
         self._caps: dict | None = None
+        self.last_raw: bytes = b""
 
     def _soap(self, path: str, body: str, ns_decl: str = "") -> "xml.etree.ElementTree.Element":
         env = (f'<?xml version="1.0" encoding="UTF-8"?><s:Envelope xmlns:s="{NS_ENV}" xmlns:tt="{NS_SCH}" {ns_decl}>'
@@ -94,6 +95,7 @@ class OnvifClient:
             r = c.getresponse()
             data = r.read(1048576)
             c.close()
+            self.last_raw = data            # pour le diagnostic (nvr_core.diag) ; jamais journalisé
             root = ET.fromstring(data)
         except (OSError, http.client.HTTPException, ET.ParseError, DefusedXmlException) as e:
             raise OnvifError("caméra injoignable ou réponse invalide") from e
@@ -137,24 +139,22 @@ class OnvifClient:
         return self._soap(self.services()["ptz"], body, f'xmlns:tptz="{NS_PTZ}"')
 
     def capabilities(self) -> dict:
-        """@return {pan_tilt, zoom, presets, max_presets, home} — lu auprès de la caméra, jamais supposé."""
+        """@return {pan_tilt, zoom, presets, max_presets, home} — lu auprès de la caméra, jamais supposé.
+        Un ÉCHEC n'est pas mémorisé (sinon une erreur passagère masquerait le PTZ jusqu'au redémarrage) : seule une réponse valide l'est."""
         if self._caps is None:
             caps = {"pan_tilt": False, "zoom": False, "presets": False, "max_presets": 0, "home": False}
-            try:
-                root = self._ptz("<tptz:GetNodes/>")
-                for el in root.iter():
-                    t = _local(el.tag)
-                    if t == "ContinuousPanTiltVelocitySpace":
-                        caps["pan_tilt"] = True
-                    elif t == "ContinuousZoomVelocitySpace":
-                        caps["zoom"] = True
-                    elif t == "MaximumNumberOfPresets" and (el.text or "").strip().isdigit():
-                        caps["max_presets"] = int(el.text)
-                        caps["presets"] = caps["max_presets"] > 0
-                    elif t == "HomeSupported":
-                        caps["home"] = (el.text or "").strip().lower() == "true"
-            except OnvifError:
-                pass
+            root = self._ptz("<tptz:GetNodes/>")          # lève OnvifError si la caméra ne répond pas
+            for el in root.iter():
+                t = _local(el.tag)
+                if t == "ContinuousPanTiltVelocitySpace":
+                    caps["pan_tilt"] = True
+                elif t == "ContinuousZoomVelocitySpace":
+                    caps["zoom"] = True
+                elif t == "MaximumNumberOfPresets" and (el.text or "").strip().isdigit():
+                    caps["max_presets"] = int(el.text)
+                    caps["presets"] = caps["max_presets"] > 0
+                elif t == "HomeSupported":
+                    caps["home"] = (el.text or "").strip().lower() == "true"
             self._caps = caps
         return self._caps
 

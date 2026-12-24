@@ -25,6 +25,7 @@
     <div id="full" class="full" hidden>
         <video id="fullvideo" muted playsinline autoplay></video>
         <div id="ptz" class="ptz" hidden>
+            <p id="ptzerr" class="err" style="width:100%;margin:0;background:#000a;padding:.3rem .5rem;border-radius:.4rem"></p>
             <div id="pad" class="pad" hidden aria-label="Joystick" role="application"><div id="knob" class="knob"></div></div>
             <div id="zoombtns" class="zoombtns" hidden><button id="zin" class="sec" type="button" aria-label="Zoom avant">＋</button><button id="zout" class="sec" type="button" aria-label="Zoom arrière">－</button></div>
             <div id="presetbox" class="presetbox" hidden>
