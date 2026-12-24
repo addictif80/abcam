@@ -3,7 +3,7 @@
 #   sudo NVR_REF=main ./install.sh        (NVR_REF = tag vX.Y.Z en production)
 # Rejouable sans risque : ne remplace jamais une clé, un secret, la base ni un réglage existant.
 set -euo pipefail
-umask 027
+umask 022   # le code et le venv doivent être lisibles par les utilisateurs de service ; les secrets sont restreints explicitement
 
 REPO_URL="${NVR_REPO_URL:-https://github.com/addictif80/abcam}"
 REF="${NVR_REF:-main}"
@@ -54,6 +54,8 @@ fi
 git -C "$SRC" checkout --quiet "$REF"
 if git -C "$SRC" show-ref --verify --quiet "refs/remotes/origin/$REF"; then git -C "$SRC" merge --quiet --ff-only "origin/$REF"; fi
 ln -sfn "$SRC/app" /opt/nvr/app
+chmod 0755 /opt/nvr
+chown -R root:root "$SRC"; chmod -R u=rwX,go=rX "$SRC"
 
 # --- go2rtc : version figée + SHA-256 vérifié -----------------------------------
 log "go2rtc"
@@ -71,6 +73,7 @@ fi
 log "Python"
 [ -x /opt/nvr/venv/bin/python ] || python3 -m venv /opt/nvr/venv
 /opt/nvr/venv/bin/pip install --quiet --upgrade "$SRC/core"
+chmod -R go=rX /opt/nvr/venv
 
 # --- Base de données (socket Unix, authentification par utilisateur système) -----
 log "MariaDB"
@@ -89,10 +92,10 @@ GRANT ALL PRIVILEGES ON nvr.* TO 'nvr-web'@'localhost'; FLUSH PRIVILEGES;"
 # --- Application Laravel ---------------------------------------------------------
 log "Laravel"
 APP=/opt/nvr/app
-chown -R root:root "$SRC"
 install -d -m 0750 -o nvr-web -g nvr-web "$APP/storage" "$APP/bootstrap/cache"
 chown -R nvr-web:nvr-web "$APP/storage" "$APP/bootstrap/cache"
 (cd "$APP" && COMPOSER_ALLOW_SUPERUSER=1 composer install --no-dev --no-interaction --optimize-autoloader --quiet)
+chmod -R go=rX "$SRC/app/vendor"
 if [ ! -f /etc/nvr/app.env ]; then
   cat > /etc/nvr/app.env <<ENV
 APP_NAME=NVR
@@ -183,7 +186,7 @@ systemctl enable --now fail2ban >/dev/null
 # --- Jeton d'installation (seulement si l'assistant n'est pas terminé) ----------------------
 if [ "$(mariadb -N -e "SELECT value FROM nvr.settings WHERE \`key\`='setup_done'" 2>/dev/null || true)" != 1 ]; then
   if [ ! -s /var/lib/nvr/setup.token ]; then
-    openssl rand -hex 24 > /var/lib/nvr/setup.token
+    (umask 077; openssl rand -hex 24 > /var/lib/nvr/setup.token)
     chown nvr-web:nvr-web /var/lib/nvr/setup.token; chmod 0600 /var/lib/nvr/setup.token
   fi
   printf '\n  Assistant d'"'"'installation : https://<IP-de-la-VM>/installation\n  Jeton (usage unique) : %s\n\n' "$(cat /var/lib/nvr/setup.token)"
