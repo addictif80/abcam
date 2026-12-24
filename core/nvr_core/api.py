@@ -17,6 +17,10 @@ from .g2api import G2Error, Go2rtc, Syncer
 from .onvif import OnvifClient, OnvifError
 from .patrol import PatrolRunner, parse_plan
 from .recorder import RecorderManager, parse_cfg
+from .detector import MotionManager
+from .events import EventManager
+from .motion import parse_detect
+from .ring import Ring
 from .db import Db
 from .go2rtc import InvalidCamera, build_rtsp_url
 from .storage import volume_ready
@@ -33,6 +37,7 @@ class Config:
         self.db_dsn = os.environ.get("NVR_DB", "")
         self.rtsp_port = int(os.environ.get("NVR_RTSP_PORT", "8554"))
         self.segment_s = max(2, min(600, int(os.environ.get("NVR_SEGMENT_SECONDS", "60"))))
+        self.ring_dir = os.environ.get("NVR_RING_DIR", "/run/nvr-core/ring")
 
     def allowed_subnets(self) -> list[str]:
         try:
@@ -95,6 +100,10 @@ class Service:
         self.onvif: dict[int, tuple] = {}            # id -> (signature, client)
         self.last_manual: dict[int, float] = {}      # dernière commande manuelle par caméra (suspend les patrouilles)
         self.patrols = PatrolRunner(self)
+        self.last_ptz: dict[int, float] = {}          # dernier mouvement PTZ (manuel OU patrouille) : pause de la détection de mouvement
+        self.ring = Ring(cfg.ring_dir, cfg.rtsp_port) if self.db else None
+        self.events = EventManager(self.db, cfg.storage_root, cfg.require_mount, self._grab_frame, self.ring, cfg.segment_s) if self.db else None
+        self.motion = MotionManager(self.events, cfg.rtsp_port, self.last_ptz) if self.events else None
 
     def ip_allowed(self, ip: str) -> bool:
         try:
@@ -152,6 +161,8 @@ class Service:
             return 400, {"error": "liste invalide"}
         cams = [c for c in cams if isinstance(c, dict) and self.ip_allowed(str(c.get("ip", "")))]
         self.cams = {int(c["id"]): c for c in cams if isinstance(c.get("id"), int) and c.get("enabled", True)}
+        if self.motion:
+            self._apply_detection()
         if self.rec:
             self.rec.apply({cid: parse_cfg(c.get("record")) for cid, c in self.cams.items()})
         self.patrols.set_plans({cid: parse_plan(c.get("ptz_plan")) for cid, c in self.cams.items() if c.get("ptz_plan")})
@@ -201,6 +212,7 @@ class Service:
                 # Un événement appelle une position : la patrouille est suspendue `hold_s` secondes, puis reprend.
                 hold = max(5, min(3600, int(body.get("hold_s", 60))))
                 cl.goto_preset(str(body.get("token", "")))
+                self.last_ptz[cid] = time.time()
                 self.last_manual[cid] = time.time() + hold - self._plan_resume(cid)
                 return 200, {"ok": True}
             elif action == "home" and caps["home"]:
@@ -210,11 +222,36 @@ class Service:
             else:
                 return 409, {"error": "fonction non prise en charge par cette caméra"}
             self.last_manual[cid] = time.time()
+            self.last_ptz[cid] = time.time()
             return 200, {"ok": True}
 
     def _plan_resume(self, cid: int) -> int:
         plan = self.patrols.plans.get(cid)
         return plan.resume_s if plan else 60
+
+    def _grab_frame(self, cid: int) -> bytes | None:
+        """Image pleine résolution (flux principal) au moment d'un événement ; à défaut, le flux secondaire."""
+        for kind in ("main", "sub"):
+            try:
+                jpg = self.g2.frame_jpeg(f"cam{cid}_{kind}", timeout=12)
+                if jpg:
+                    return jpg
+            except G2Error:
+                pass
+        return None
+
+    def _apply_detection(self) -> None:
+        cfgs = {}
+        for cid, c in self.cams.items():
+            rec = c.get("record") or {}
+            cfg = parse_detect(rec.get("detect"))
+            cfgs[cid] = cfg
+            parsed = parse_cfg(rec)
+            self.events.configure(cid, cfg, parsed.pre_s, parsed.post_s)
+        # Tampon glissant : seulement pour les caméras surveillées qui n'enregistrent PAS en continu (sinon les segments suffisent)
+        ring = {cid for cid, g in cfgs.items() if g.enabled and (self.cams[cid].get("record") or {}).get("mode") != "continuous"}
+        self.ring.apply(ring)
+        self.motion.apply(cfgs)
 
     def camera_frame(self, cid: int):
         if cid not in self.cams:
@@ -227,7 +264,7 @@ class Service:
             if method == "GET" and path == "/health":
                 return self.health()
             if method == "GET" and path == "/rec/status":
-                return 200, self.rec.status() if self.rec else {"error": "enregistrement non configuré (NVR_DB)"}
+                return 200, ({**self.rec.status(), "detection": self.motion.status()} if self.rec else {"error": "enregistrement non configuré (NVR_DB)"})
             if method == "POST" and path == "/scan":
                 return self.scan_start(body)
             if method == "GET" and path.startswith("/scan/"):

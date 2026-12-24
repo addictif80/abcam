@@ -117,6 +117,7 @@
   // état initial : jour courant, dernier enregistrement disponible
   (async () => {
     const q = new URLSearchParams(location.search);
+    if (q.get('camera') && [...$('cam').options].some((o) => o.value === q.get('camera'))) { $('cam').value = q.get('camera'); cam = Number(q.get('camera')); }
     if (q.get('t')) { const ms = Date.parse(q.get('t')); if (!isNaN(ms)) { cur = ms; day = dayStr(ms); } }
     setDayInput(); await loadDay(true);
     if (!segs.length) { msg('Aucun enregistrement aujourd\'hui'); } else if (q.get('t')) seek(cur, true); else seek(Math.max(segs[segs.length - 1].start, cur - 5 * MIN), false);

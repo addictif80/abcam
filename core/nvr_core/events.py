@@ -1,0 +1,135 @@
+"""Événements : ligne en base, image capturée à la détection (+ vignette), clip avec pré/post-enregistrement.
+Fichiers sous `ev/cam<ID>/` du volume vidéo (rien n'est écrit si le volume n'est pas prêt). Les clips sont assemblés SANS réencodage
+depuis les segments enregistrés (mode continu) ou depuis le tampon glissant (caméra qui n'enregistre pas en continu)."""
+import json
+import logging
+import shutil
+import subprocess
+import tempfile
+import threading
+import time
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+from .db import Db, from_db, to_db
+from .motion import DetectCfg, confidence
+from .storage import volume_ready
+
+log = logging.getLogger("nvr.events")
+STAMP = "%Y%m%dT%H%M%SZ"
+
+
+def _run(cmd: list[str], timeout: int = 60) -> bool:
+    try:
+        return subprocess.run(cmd, capture_output=True, timeout=timeout).returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
+class EventManager:
+    def __init__(self, db: Db, root: str, require_mount: bool, frame_grabber, ring=None, segment_s: int = 60, ffmpeg: str | None = None, clock=time.time):
+        self.db, self.root, self.require_mount = db, Path(root), require_mount
+        self.grab = frame_grabber                  # callable(camera_id) -> jpeg bytes | None (image pleine résolution via go2rtc)
+        self.ring, self.segment_s, self.clock = ring, segment_s, clock
+        self.ffmpeg = ffmpeg or shutil.which("ffmpeg") or "ffmpeg"
+        self.open: dict[int, int] = {}            # caméra -> id de l'événement en cours
+        self.cfgs: dict[int, tuple[DetectCfg, int, int]] = {}     # caméra -> (détection, pré-roll, post-roll)
+        self.lock = threading.Lock()
+        self.on_event = None                      # rappel(event_id, camera_id) : notifications (phase 4), mise en évidence
+
+    def configure(self, cam: int, cfg: DetectCfg, pre_s: int, post_s: int) -> None:
+        self.cfgs[cam] = (cfg, pre_s, post_s)
+
+    # --- cycle de vie d'un événement ------------------------------------------------------------------------------------
+    def start(self, cam: int, at: float, area: float, bbox: list | None) -> int:
+        cfg, pre, post = self.cfgs.get(cam, (DetectCfg(), 5, 15))
+        eid = self.db.execute("INSERT INTO events (camera_id, started_at, type, confidence, source, bbox, locked) VALUES (?,?,?,?,?,?,0)",
+                              (cam, to_db(datetime.fromtimestamp(at, timezone.utc)), "motion", confidence(area, cfg), "motion", json.dumps(bbox) if bbox else None))
+        self.open[cam] = eid
+        threading.Thread(target=self._capture, args=(cam, eid, at), daemon=True, name=f"ev-img-{eid}").start()
+        if self.on_event:
+            try:
+                self.on_event(eid, cam)
+            except Exception:  # noqa: BLE001
+                log.exception("rappel d'événement")
+        return eid
+
+    def end(self, cam: int, at: float) -> None:
+        eid = self.open.pop(cam, None)
+        if not eid:
+            return
+        self.db.execute("UPDATE events SET ended_at = ? WHERE id = ?", (to_db(datetime.fromtimestamp(at, timezone.utc)), eid))
+        _, pre, post = self.cfgs.get(cam, (DetectCfg(), 5, 15))
+        threading.Thread(target=self._clip, args=(cam, eid, pre, post), daemon=True, name=f"ev-clip-{eid}").start()
+
+    def close_all(self, now: float) -> None:
+        for cam in list(self.open):
+            self.end(cam, now)
+
+    # --- image + vignette -----------------------------------------------------------------------------------------------
+    def _paths(self, cam: int, eid: int, started: datetime, ext: str) -> str:
+        return f"ev/cam{cam}/{started.strftime(STAMP)}_{eid}{ext}"
+
+    def _capture(self, cam: int, eid: int, at: float) -> None:
+        if not volume_ready(str(self.root), self.require_mount):
+            return
+        try:
+            jpg = self.grab(cam)
+            if not jpg or jpg[:2] != b"\xff\xd8":
+                return
+            started = datetime.fromtimestamp(at, timezone.utc)
+            img, thumb = self._paths(cam, eid, started, ".jpg"), self._paths(cam, eid, started, "_t.jpg")
+            (self.root / "ev" / f"cam{cam}").mkdir(parents=True, exist_ok=True)
+            (self.root / img).write_bytes(jpg)
+            ok_thumb = _run([self.ffmpeg, "-hide_banner", "-loglevel", "error", "-y", "-i", str(self.root / img), "-vf", "scale=320:-2", "-q:v", "5", str(self.root / thumb)], 20)
+            self.db.execute("UPDATE events SET image_path = ?, thumb_path = ? WHERE id = ?", (img, thumb if ok_thumb else None, eid))
+        except Exception:  # noqa: BLE001 — un échec d'image n'annule jamais l'événement
+            log.exception("image d'événement %s", eid)
+
+    # --- clip -------------------------------------------------------------------------------------------------------------
+    def _clip(self, cam: int, eid: int, pre: int, post: int) -> None:
+        try:
+            ev = self.db.one("SELECT started_at, ended_at FROM events WHERE id = ?", (eid,))
+            if not ev or not volume_ready(str(self.root), self.require_mount):
+                return
+            start, end = from_db(ev["started_at"]), from_db(ev["ended_at"] or ev["started_at"])
+            w0, w1 = start - timedelta(seconds=pre), end + timedelta(seconds=post)
+            deadline = self.clock() + self.segment_s + 25
+            while self.clock() < deadline:                       # le segment qui contient la fin n'est indexé qu'à sa fermeture
+                files = self._sources(cam, w0, w1)
+                if files and files[-1][1] >= w1 - timedelta(seconds=1.5):
+                    break
+                if not self._recording_continuous(cam) and files:
+                    break                                         # tampon glissant : tout est déjà là
+                time.sleep(1)
+            files = self._sources(cam, w0, w1)
+            if not files:
+                log.warning("événement %s : aucun média pour le clip", eid)
+                return
+            out = self._paths(cam, eid, start, ".mp4")
+            (self.root / "ev" / f"cam{cam}").mkdir(parents=True, exist_ok=True)
+            offset = max(0.0, (w0 - files[0][0]).total_seconds())
+            with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False) as lst:
+                for f in files:
+                    lst.write(f"file '{f[2]}'\n")
+            ok = _run([self.ffmpeg, "-hide_banner", "-loglevel", "error", "-y", "-f", "concat", "-safe", "0", "-i", lst.name, "-ss", f"{offset:.2f}",
+                       "-t", f"{(w1 - w0).total_seconds():.2f}", "-c", "copy", "-movflags", "+faststart", str(self.root / out)], 120)
+            Path(lst.name).unlink(missing_ok=True)
+            if ok and (self.root / out).exists() and (self.root / out).stat().st_size > 0:
+                self.db.execute("UPDATE events SET clip_path = ? WHERE id = ?", (out, eid))
+            else:
+                (self.root / out).unlink(missing_ok=True)
+        except Exception:  # noqa: BLE001
+            log.exception("clip d'événement %s", eid)
+
+    def _recording_continuous(self, cam: int) -> bool:
+        r = self.db.one("SELECT record_mode FROM cameras WHERE id = ?", (cam,))
+        return bool(r and r["record_mode"] == "continuous")
+
+    def _sources(self, cam: int, w0: datetime, w1: datetime) -> list[tuple[datetime, datetime, str]]:
+        """(début, fin, chemin absolu) des fichiers qui couvrent [w0, w1] : segments enregistrés, sinon tampon glissant."""
+        rows = self.db.query("SELECT start_at, end_at, path FROM segments WHERE camera_id = ? AND start_at < ? AND end_at > ? ORDER BY start_at", (cam, to_db(w1), to_db(w0)))
+        out = [(from_db(r["start_at"]), from_db(r["end_at"]), str(self.root / r["path"])) for r in rows if (self.root / r["path"]).is_file()]
+        if out:
+            return out
+        return self.ring.files(cam, w0, w1) if self.ring else []

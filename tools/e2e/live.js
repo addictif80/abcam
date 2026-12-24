@@ -201,6 +201,49 @@ const badges = (page) => page.$$eval('.tile .badge', (els) => els.map((e) => e.t
   await page.goto('https://127.0.0.1/');
   }
 
+  // 6e. Détection de mouvement RÉELLE → événement (image, vignette, clip) → galerie, lecture, verrouillage, mise en évidence dans le direct
+  {
+    await page.goto('https://127.0.0.1/');
+    await page.waitForSelector('.tile video');
+    const st = await page.evaluate(() => fetch('/cameras/1/detection', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': document.querySelector('meta[name=csrf-token]').content }, body: JSON.stringify({ enabled: true, sensitivity: 6, pre_s: 5, post_s: 6, zones: [], masks: [] }) }).then((r) => r.status));
+    ok(st === 200, 'détection de mouvement activée sur la caméra 1');
+    await page.waitForSelector('.tile.hl', { timeout: 90000 }).catch(() => {});
+    ok(await page.$('.tile.hl') !== null, 'la case de la caméra est mise en évidence quand un événement est détecté');
+    const list = () => page.evaluate(() => fetch('/evenements/liste').then((r) => r.json()).then((j) => j.events));
+    let evs = [];
+    for (let i = 0; i < 120 && !(evs[0] && evs[0].has_clip && evs[0].end); i++) { await page.waitForTimeout(1500); evs = await list(); }
+    ok(evs.length >= 1 && evs[0].has_thumb && evs[0].has_image, 'événement créé avec image et vignette : ' + JSON.stringify(evs[0] && { id: evs[0].id, type: evs[0].type, conf: evs[0].confidence, bbox: evs[0].bbox }));
+    ok(!!(evs[0] && evs[0].has_clip && evs[0].end), 'clip assemblé après la fin de l\'événement');
+    await page.goto('https://127.0.0.1/evenements');
+    await page.waitForSelector('.evcard');
+    ok(await page.waitForFunction(() => { const i = document.querySelector('.evcard img'); return i && i.complete && i.naturalWidth === 320; }, null, { timeout: 10000 }).then(() => true).catch(() => false), 'galerie : vignette 320 px affichée');
+    await page.selectOption('#f_type', 'person'); await page.waitForTimeout(800);
+    ok(await page.$('.evcard') === null, 'filtre par type : aucun événement « personne »');
+    await page.selectOption('#f_type', ''); await page.selectOption('#f_cam', '2'); await page.waitForTimeout(800);
+    ok(await page.$('.evcard') === null, 'filtre par caméra : aucun événement sur la caméra 2');
+    await page.selectOption('#f_cam', '1'); await page.waitForSelector('.evcard[data-id="' + evs[0].id + '"]');
+    await page.click('.evcard[data-id="' + evs[0].id + '"]');
+    ok(await page.waitForFunction(() => { const i = document.getElementById('evimg'); return i && i.complete && i.naturalWidth === 1280; }, null, { timeout: 10000 }).then(() => true).catch(() => false), 'détail : image pleine résolution (1280 px)');
+    const bboxVisible = evs[0].bbox ? await page.isVisible('#evbox') : true;
+    ok(bboxVisible, 'cadre de mouvement affiché' + (evs[0].bbox ? '' : ' (aucun cadre fiable : normal)'));
+    await page.click('#evclipbtn');
+    ok(await page.waitForFunction(() => { const v = document.getElementById('evclip'); return v && !v.hidden && v.videoWidth === 1280 && v.currentTime > 0.5; }, null, { timeout: 15000 }).then(() => true).catch(() => false), 'clip : lu dans le navigateur (non réencodé, 1280 px)');
+    const dur = await page.evaluate(() => document.getElementById('evclip').duration);
+    const evDur = (Date.parse(evs[0].end) - Date.parse(evs[0].start)) / 1000;
+    ok(dur > evDur + 5 && dur < evDur + 5 + 6 + 8, 'durée du clip ' + dur.toFixed(1) + ' s ≈ événement (' + evDur.toFixed(1) + ' s) + 5 s avant + 6 s après');
+    await page.click('#evlock'); await page.waitForFunction(() => document.getElementById('evlock').textContent.includes('Déverrouiller'), null, { timeout: 5000 });
+    await page.click('#evclose'); await page.check('#f_lock'); await page.waitForTimeout(800);
+    ok(await page.$('.evcard .lk') !== null, 'événement verrouillé (🔒) retrouvé avec le filtre « verrouillés »');
+    const lockedSegs = await page.evaluate(() => fetch('/rec/1/range?from=' + new Date(Date.now() - 3600000).toISOString() + '&to=' + new Date(Date.now() + 3600000).toISOString()).then((r) => r.json()).then((j) => j.segments.filter((s) => s.locked).length));
+    ok(lockedSegs >= 3, 'les segments de la relecture sont verrouillés avec l\'événement : ' + lockedSegs);
+    await page.click('.evcard');
+    const href = await page.getAttribute('#evreplay', 'href');
+    await page.goto('https://127.0.0.1' + href);
+    await page.waitForFunction(() => window.NvrPlayback && window.NvrPlayback.state.activeSeg, null, { timeout: 15000 });
+    ok(await page.waitForFunction(() => { const v = [...document.querySelectorAll('.pbvideo')].find((x) => !x.hidden); return v && v.videoWidth === 1280 && v.currentTime > 0.3; }, null, { timeout: 15000 }).then(() => true).catch(() => false), '« Relire » ouvre la relecture à l\'instant de l\'événement (image décodée)');
+    await page.goto('https://127.0.0.1/');
+  }
+
   // 7. Droits : un « viewer » sans caméra n'obtient aucun flux (même en connaissant l'adresse)
   const ctx2 = await browser.newContext({ ignoreHTTPSErrors: true });
   const p2 = await ctx2.newPage(); await login(p2, 'vue');
@@ -210,6 +253,8 @@ const badges = (page) => page.$$eval('.tile .badge', (els) => els.map((e) => e.t
   const pr = await p2.evaluate(() => fetch('/ptz/1/move', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': document.querySelector('meta[name=csrf-token]').content }, body: '{"pan":1}' }).then((r) => r.status));
   ok(pr === 403, 'viewer : commande PTZ refusée (403)');
   const sr = await p2.evaluate(() => Promise.all([fetch('/rec/seg/1').then((r) => r.status), fetch('/rec/1/range?from=2026-01-01T00:00:00Z&to=2026-01-02T00:00:00Z').then((r) => r.status)]));
+  const er = await p2.evaluate(() => Promise.all([fetch('/evenements/1/image').then((r) => r.status), fetch('/evenements/liste').then((r) => r.json()).then((j) => j.events.length)]));
+  ok(er[0] === 403 && er[1] === 0, 'viewer sans droit : image d\'événement refusée et liste vide ' + JSON.stringify(er));
   ok(sr[0] === 403 && sr[1] === 403, 'viewer sans droit : segment et liste refusés (403) ' + JSON.stringify(sr));
   ok(bad.length === 0, 'aucune requête en erreur (4xx/5xx) pendant le scénario' + (bad.length ? ' : ' + bad.join(' | ') : ''));
   ok(errors.length === 0, 'aucune erreur JavaScript' + (errors.length ? ' : ' + errors.join(' | ') : ''));

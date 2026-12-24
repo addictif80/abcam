@@ -24,7 +24,8 @@ foreach (["adm"=>"admin","vue"=>"viewer"] as $l=>$r) { $u=App\Models\User::creat
 foreach ([["Entrée","192.168.77.5"],["Jardin","192.168.77.6"]] as [$n,$ip]) { $c=App\Models\Camera::create(["name"=>$n,"ip"=>$ip,"credentials"=>"x"]); $c->setCredentials("cam","secret"); }'
 
 # Fausse caméra + go2rtc (flux 1 et 2 pointent vers la fausse caméra)
-"$R/tools/fake_camera.py" --go2rtc "$NVR_GO2RTC_BIN" --host 0.0.0.0 --port 554 --workdir "$W/cam" >/dev/null 2>&1 &
+python3 "$R/tools/make_scene.py" "$W/scene_main.mp4" "$W/scene_sub.mp4"
+"$R/tools/fake_camera.py" --go2rtc "$NVR_GO2RTC_BIN" --host 0.0.0.0 --port 554 --workdir "$W/cam" --scene-main "$W/scene_main.mp4" --scene-sub "$W/scene_sub.mp4" >/dev/null 2>&1 &
 python3 "$R/tools/e2e/fake_onvif.py" 0.0.0.0 2020 "$W/onvif_state.json" >/dev/null 2>&1 &
 "$NVR_PY" - <<PY > "$W/g.json"
 import sys; sys.path.insert(0, "$R/core")
@@ -34,7 +35,7 @@ PY
 "$NVR_GO2RTC_BIN" -config "$(cat "$W/g.json")" >/dev/null 2>&1 &
 for _ in $(seq 50); do [ -S "$W/g.sock" ] && break; sleep 0.1; done; chmod 0777 "$W/g.sock"
 # nvr-core réel (socket Unix) + synchronisation des caméras comme en production
-(cd "$R/core" && NVR_CORE_SOCKET="$W/core.sock" NVR_RUNTIME_JSON="$W/runtime.json" NVR_GO2RTC_SOCKET="$W/g.sock" NVR_STORAGE_ROOT="$W/vol" NVR_REQUIRE_MOUNT=0 NVR_DB="sqlite:$W/db.sqlite" NVR_RTSP_PORT=18554 NVR_SEGMENT_SECONDS=3 "$NVR_PY" -m nvr_core >/dev/null 2>&1 & echo $! > "$W/core.pid")
+(cd "$R/core" && NVR_CORE_SOCKET="$W/core.sock" NVR_RUNTIME_JSON="$W/runtime.json" NVR_GO2RTC_SOCKET="$W/g.sock" NVR_STORAGE_ROOT="$W/vol" NVR_REQUIRE_MOUNT=0 NVR_DB="sqlite:$W/db.sqlite" NVR_RTSP_PORT=18554 NVR_SEGMENT_SECONDS=3 NVR_RING_DIR="$W/ring" "$NVR_PY" -m nvr_core >/dev/null 2>&1 & echo $! > "$W/core.pid")
 for _ in $(seq 50); do [ -S "$W/core.sock" ] && break; sleep 0.1; done
 (cd "$R/app" && php artisan nvr:sync-cameras)
 
@@ -57,7 +58,7 @@ EOC
 "$FPM_BIN" -R -y "$W/fpm.conf"
 openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=localhost -keyout "$W/tls/k" -out "$W/tls/c" 2>/dev/null
 echo "set_real_ip_from 127.0.0.1;" > "$W/proxies.conf"; cp /etc/nginx/fastcgi_params "$W/"
-sed -e "s#/etc/nvr/tls/internal.crt#$W/tls/c#; s#/etc/nvr/tls/internal.key#$W/tls/k#; s#/etc/nginx/nvr-trusted-proxies.conf#$W/proxies.conf#g; s#/mnt/nvr/rec/#$W/vol/rec/#; s#/opt/nvr/app/public#$R/app/public#; s#unix:/run/nvr/go2rtc.sock#unix:$W/g.sock#; s#include fastcgi_params;#include $W/fastcgi_params;#; /listen \[::\]/d; /http2 on/d" "$R/deploy/nginx/nvr.conf" > "$W/site.conf"
+sed -e "s#/etc/nvr/tls/internal.crt#$W/tls/c#; s#/etc/nvr/tls/internal.key#$W/tls/k#; s#/etc/nginx/nvr-trusted-proxies.conf#$W/proxies.conf#g; s#/mnt/nvr/rec/#$W/vol/rec/#; s#/mnt/nvr/ev/#$W/vol/ev/#; s#/opt/nvr/app/public#$R/app/public#; s#unix:/run/nvr/go2rtc.sock#unix:$W/g.sock#; s#include fastcgi_params;#include $W/fastcgi_params;#; /listen \[::\]/d; /http2 on/d" "$R/deploy/nginx/nvr.conf" > "$W/site.conf"
 cat > "$W/nginx.conf" <<EOC
 user root; pid $W/n.pid; error_log $W/err.log; events{}
 http { include /etc/nginx/mime.types; access_log off; client_body_temp_path $W/t1; proxy_temp_path $W/t2; fastcgi_temp_path $W/t3; uwsgi_temp_path $W/t4; scgi_temp_path $W/t5; include $W/site.conf; }

@@ -63,6 +63,16 @@
         .pbmsg{position:absolute;inset:auto 0 .5rem 0;text-align:center;color:#ffd37a;text-shadow:0 0 4px #000;pointer-events:none}
         .tl{width:100%;height:72px;margin-top:.5rem;border-radius:.4rem;background:#111a;touch-action:none;display:block}
         .pbctl{margin-top:.5rem;gap:.3rem}.pbctl>*{flex:0 1 auto}.pbctl select{width:auto;padding:.4rem}
+        .gallery{display:grid;grid-template-columns:repeat(auto-fill,minmax(9.5rem,1fr));gap:.5rem}
+        .evcard{position:relative;background:var(--card);border:1px solid var(--line);border-radius:.5rem;overflow:hidden;cursor:pointer}
+        .evcard img,.evcard .noimg{width:100%;aspect-ratio:16/9;object-fit:cover;display:block;background:#222}
+        .evcard .cap{padding:.3rem .4rem;font-size:.78rem}.evcard .cap b{display:block;font-size:.85rem}
+        .evcard .lk{position:absolute;top:.2rem;right:.3rem}
+        .evmedia{flex:1;min-height:0;position:relative;display:flex;align-items:center;justify-content:center;background:#000}
+        .evimg{position:relative;max-width:100%;max-height:100%;display:inline-block}
+        .evimg img{max-width:100%;max-height:calc(100dvh - 9rem);display:block}
+        .evbox{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+        #evclip{max-width:100%;max-height:calc(100dvh - 9rem)}
         nav.tabs{position:fixed;bottom:0;left:0;right:0;display:flex;background:var(--card);border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom)}
         nav.tabs a{flex:1;text-align:center;padding:.8rem 0;color:var(--mut);text-decoration:none}
         nav.tabs a.on{color:var(--txt);font-weight:600}

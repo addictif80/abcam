@@ -83,3 +83,38 @@ def stream_stack(tmp_path):
             p.wait(5)
         except subprocess.TimeoutExpired:
             p.kill()
+
+
+@pytest.fixture(scope="session")
+def scene_files(tmp_path_factory):
+    d = tmp_path_factory.mktemp("scene")
+    subprocess.run([sys.executable, str(ROOT / "tools/make_scene.py"), str(d / "main.mp4"), str(d / "sub.mp4")], check=True)
+    return d
+
+
+@pytest.fixture
+def motion_stack(tmp_path, scene_files):
+    """Caméra simulée qui bouge par intermittence (10 s fixe, 10 s de mouvement) → go2rtc réel, flux principal ET secondaire."""
+    import time
+    from nvr_core.go2rtc import render_config
+    binp = os.environ.get("NVR_GO2RTC_BIN")
+    if not (binp and Path(binp).is_file() and shutil.which("ffmpeg")):
+        pytest.skip("go2rtc/ffmpeg indisponibles")
+    cam = subprocess.Popen([str(ROOT / "tools/fake_camera.py"), "--go2rtc", binp, "--port", "8594", "--workdir", str(tmp_path / "cam"),
+                            "--scene-main", str(scene_files / "main.mp4"), "--scene-sub", str(scene_files / "sub.mp4")], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    sock = tmp_path / "g.sock"
+    cfg = render_config({"cam1_main": "rtsp://127.0.0.1:8594/stream1", "cam1_sub": "rtsp://127.0.0.1:8594/stream2"}, str(sock), ["127.0.0.1"], webrtc_port=18759, rtsp_listen="127.0.0.1:18758")
+    g = subprocess.Popen([binp, "-config", cfg], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, cwd=tmp_path)
+    for _ in range(100):
+        if sock.exists():
+            break
+        time.sleep(0.1)
+    time.sleep(1.5)
+    yield {"rtsp_port": 18758, "sock": str(sock)}
+    for p in (g, cam):
+        p.terminate()
+    for p in (g, cam):
+        try:
+            p.wait(5)
+        except subprocess.TimeoutExpired:
+            p.kill()

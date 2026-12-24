@@ -52,6 +52,14 @@ Route::middleware([EnsureInstalled::class])->group(function () {
         });
 
         Route::get('/lecture', [\App\Http\Controllers\PlaybackController::class, 'page']);
+        Route::get('/evenements', [\App\Http\Controllers\EventController::class, 'page']);
+        Route::prefix('evenements')->controller(\App\Http\Controllers\EventController::class)->group(function () {
+            Route::get('/liste', 'index')->middleware('throttle:240,1,ev-list:');
+            Route::get('/recents', 'recent')->middleware('throttle:120,1,ev-recent:');
+            Route::get('/{event}', 'show')->whereNumber('event')->middleware('throttle:240,1,ev-show:');
+            Route::get('/{event}/{kind}', 'file')->whereNumber('event')->whereIn('kind', ['image', 'vignette', 'clip'])->middleware('throttle:1200,1,ev-file:');
+            Route::post('/{event}/verrou', 'lock')->whereNumber('event')->middleware('throttle:60,1,ev-lock:');
+        });
         Route::prefix('rec')->controller(\App\Http\Controllers\PlaybackController::class)->group(function () {
             Route::get('/{camera}/days', 'days')->whereNumber('camera')->middleware('throttle:120,1,rec-days:');
             Route::get('/{camera}/range', 'range')->whereNumber('camera')->middleware('throttle:240,1,rec-range:');
@@ -59,6 +67,7 @@ Route::middleware([EnsureInstalled::class])->group(function () {
         });
         Route::middleware('role:admin')->controller(\App\Http\Controllers\RecordingAdminController::class)->group(function () {
             Route::post('/cameras/{camera}/enregistrement', 'camera')->whereNumber('camera')->middleware('throttle:30,1,rec-mode:');
+            Route::post('/cameras/{camera}/detection', 'detection')->whereNumber('camera')->middleware('throttle:30,1,rec-detect:');
             Route::post('/stockage/retention', 'retention')->middleware('throttle:20,1,rec-retention:');
             Route::get('/stockage/etat', 'status');
         });

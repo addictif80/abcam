@@ -28,6 +28,23 @@ class RecordingAdminController extends Controller
         return response()->json(['ok' => true, 'sync' => $sync['ok']]);
     }
 
+    /** Détection de mouvement : activation, sensibilité, avant/après d'un événement, zones actives et masques de confidentialité (rectangles normalisés). */
+    public function detection(Request $request, Camera $camera): JsonResponse
+    {
+        $rect = ['array', 'size:4'];
+        $d = $request->validate([
+            'enabled' => ['required', 'boolean'], 'sensitivity' => ['required', 'integer', 'between:1,10'], 'pre_s' => ['required', 'integer', 'between:0,30'], 'post_s' => ['required', 'integer', 'between:0,120'],
+            'zones' => ['nullable', 'array', 'max:16'], 'zones.*' => $rect, 'zones.*.*' => ['numeric', 'between:0,1'],
+            'masks' => ['nullable', 'array', 'max:16'], 'masks.*' => $rect, 'masks.*.*' => ['numeric', 'between:0,1'],
+        ]);
+        $camera->forceFill(['detect' => ['enabled' => $d['enabled'], 'sensitivity' => $d['sensitivity'], 'zones' => $d['zones'] ?? [], 'masks' => $d['masks'] ?? []],
+            'pre_roll_s' => $d['pre_s'], 'post_roll_s' => $d['post_s']])->save();
+        Audit::record('detection_changed', $request->user()->id, $request->user()->login, "caméra {$camera->id} : ".($d['enabled'] ? 'active, sensibilité '.$d['sensitivity'] : 'désactivée'));
+        $sync = CameraSync::push($this->core);
+
+        return response()->json(['ok' => true, 'sync' => $sync['ok']]);
+    }
+
     public function retention(Request $request): JsonResponse
     {
         $d = $request->validate(['retention_days' => ['required', 'integer', 'between:1,365']]);

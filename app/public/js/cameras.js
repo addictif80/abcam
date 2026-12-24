@@ -24,6 +24,16 @@
     msg.textContent = r.status === 200 ? (r.data.sync ? 'enregistré' : 'enregistré (synchronisation différée)') : 'refusé';
   };
   document.querySelectorAll('.js-rec, .js-audio').forEach((e) => e.addEventListener('change', () => recSave(e.dataset.id)));
+  document.querySelectorAll('.js-detbox').forEach((box) => {
+    const save = async () => {
+      const msg = box.querySelector('.js-detmsg'); msg.textContent = '…';
+      const r = await api('POST', '/cameras/' + box.dataset.id + '/detection', {
+        enabled: box.querySelector('.js-det-on').checked, sensitivity: Number(box.querySelector('.js-det-sens').value), pre_s: Number(box.querySelector('.js-det-pre').value),
+        post_s: Number(box.querySelector('.js-det-post').value), zones: JSON.parse(box.dataset.zones || '[]'), masks: JSON.parse(box.dataset.masks || '[]') });
+      msg.textContent = r.status === 200 ? 'enregistré' : 'valeurs refusées';
+    };
+    box.querySelectorAll('input').forEach((i) => i.addEventListener('change', save));
+  });
   if ($('retsave')) $('retsave').addEventListener('click', async () => { const r = await api('POST', '/stockage/retention', { retention_days: Number($('ret').value) }); $('recstate').textContent = r.status === 200 ? 'Conservation enregistrée.' : 'Valeur refusée (1 à 365 jours).'; });
   if ($('recstate')) api('GET', '/stockage/etat').then((r) => {
     if (r.status !== 200) { $('recstate').textContent = 'État du stockage indisponible.'; return; }

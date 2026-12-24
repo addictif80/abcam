@@ -127,6 +127,8 @@ class PatrolRunner:
         cl = self.service._client(cid)
         with cl.lock:
             cl.goto_preset(token, speed)
+        if hasattr(self.service, "last_ptz"):
+            self.service.last_ptz[cid] = self.clock()          # la patrouille aussi déplace la caméra : pause de la détection de mouvement
 
     def tick(self) -> None:
         with self.lock:

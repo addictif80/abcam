@@ -20,6 +20,13 @@
                 <label style="margin:0;font-weight:400;display:flex;gap:.3rem;align-items:center"><input type="checkbox" class="js-audio" data-id="{{ $c->id }}" style="width:auto" @checked($c->record_audio)> Audio</label>
                 <span class="js-recmsg muted" data-id="{{ $c->id }}"></span>
             </div>
+            <div class="row js-detbox" data-id="{{ $c->id }}" data-zones='@json($c->detect["zones"] ?? [])' data-masks='@json($c->detect["masks"] ?? [])' style="flex-basis:100%">
+                <label style="margin:0;font-weight:400;display:flex;gap:.3rem;align-items:center"><input type="checkbox" class="js-det-on" style="width:auto" @checked($c->detect['enabled'] ?? false)> Détection de mouvement</label>
+                <label style="margin:0;font-weight:400">Sensibilité <input type="number" class="js-det-sens" min="1" max="10" value="{{ $c->detect['sensitivity'] ?? 5 }}" style="width:4.5rem"></label>
+                <label style="margin:0;font-weight:400">Avant <input type="number" class="js-det-pre" min="0" max="30" value="{{ $c->pre_roll_s }}" style="width:4.5rem"> s</label>
+                <label style="margin:0;font-weight:400">Après <input type="number" class="js-det-post" min="0" max="120" value="{{ $c->post_roll_s }}" style="width:4.5rem"> s</label>
+                <span class="js-detmsg muted"></span>
+            </div>
         </div>
     @empty
         <p class="muted">Aucune caméra pour l'instant.</p>

@@ -283,6 +283,16 @@
     if (t) { t.classList.add('hl'); setTimeout(() => t.classList.remove('hl'), 8000); }
   }
   window.NvrLive = { highlight };
+  // Nouveaux événements → la case de la caméra concernée est mise en évidence (8 s). Sondage léger toutes les 4 s, onglet visible seulement.
+  let lastEventId = null;
+  async function pollEvents() {
+    if (document.hidden) return;
+    const r = await api('GET', '/evenements/recents' + (lastEventId === null ? '' : '?since_id=' + lastEventId));
+    if (!r.ok) return;
+    if (lastEventId !== null) r.data.events.forEach((e) => highlight(e.camera_id));
+    lastEventId = r.data.last_id;
+  }
+  pollEvents(); setInterval(pollEvents, 4000);
 
   applyLayout(); if (!layoutId) { /* garde la taille mémorisée */ } fillLayoutSelect(); $('size').value = String(size); render();
 })();
