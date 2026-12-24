@@ -135,6 +135,12 @@ if ! grep -q '^APP_KEY=base64' /etc/nvr/app.env; then
   key="base64:$(openssl rand -base64 32)"
   chmod 0660 /etc/nvr/app.env; echo "APP_KEY=$key" >> /etc/nvr/app.env; chmod 0640 /etc/nvr/app.env
 fi
+# Commande d'administration : toujours en tant que nvr-web (jamais root, pour ne pas créer de fichiers inaccessibles au service).
+cat > /usr/local/bin/nvr-admin <<'WRAP'
+#!/bin/sh
+exec runuser -u nvr-web -- php /opt/nvr/app/artisan "$@"
+WRAP
+chmod 0755 /usr/local/bin/nvr-admin
 runuser -u nvr-web -- php "$APP/artisan" migrate --force --no-interaction
 runuser -u nvr-web -- php "$APP/artisan" config:cache
 runuser -u nvr-web -- php "$APP/artisan" route:cache
