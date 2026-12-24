@@ -45,7 +45,7 @@ if [ ! -f /etc/nvr/secrets/keys/k1.key ]; then
 fi
 install -d -m 0750 -o root -g root /etc/nvr/tls
 install -d -m 0755 /opt/nvr
-install -d -m 0750 -o nvr-web -g nvr-web /var/lib/nvr/pending
+install -d -m 0750 -o nvr-web -g nvr-web /var/lib/nvr/pending /var/lib/nvr/setup
 install -d -m 0750 -o nvr-core -g nvr-go2rtc /var/lib/nvr/go2rtc
 chgrp nvr-web /var/lib/nvr; chmod 0751 /var/lib/nvr
 
@@ -120,13 +120,16 @@ SESSION_SECURE_COOKIE=true
 QUEUE_CONNECTION=database
 CACHE_STORE=database
 NVR_KEY_DIR=/etc/nvr/secrets/keys
-NVR_SETUP_TOKEN_FILE=/var/lib/nvr/setup.token
+NVR_SETUP_TOKEN_FILE=/var/lib/nvr/setup/setup.token
 NVR_PENDING_DIR=/var/lib/nvr/pending
 NVR_STORAGE_ROOT=$STORAGE
 NVR_REQUIRE_MOUNT=${NVR_REQUIRE_MOUNT:-1}
 ENV
   chown root:nvr-web /etc/nvr/app.env; chmod 0640 /etc/nvr/app.env
 fi
+# Variables ajoutées/corrigées après coup : appliquées aussi aux installations existantes.
+set_env() { if grep -q "^$1=" /etc/nvr/app.env; then sed -i "s#^$1=.*#$1=$2#" /etc/nvr/app.env; else echo "$1=$2" >> /etc/nvr/app.env; fi; }
+set_env NVR_SETUP_TOKEN_FILE /var/lib/nvr/setup/setup.token
 ln -sfn /etc/nvr/app.env "$APP/.env"
 if ! grep -q '^APP_KEY=base64' /etc/nvr/app.env; then
   key="base64:$(openssl rand -base64 32)"
@@ -189,13 +192,16 @@ systemctl enable --now nftables >/dev/null; systemctl reload nftables || nft -f 
 systemctl enable --now fail2ban >/dev/null
 
 # --- Jeton d'installation (seulement si l'assistant n'est pas terminé) ----------------------
+TOKEN=/var/lib/nvr/setup/setup.token
+rm -f /var/lib/nvr/setup.token   # ancien emplacement (dossier non inscriptible par nvr-web)
 if [ "$(mariadb -N -e "SELECT value FROM nvr.settings WHERE \`key\`='setup_done'" 2>/dev/null || true)" != 1 ]; then
-  if [ ! -s /var/lib/nvr/setup.token ]; then
-    (umask 077; openssl rand -hex 24 > /var/lib/nvr/setup.token)
-    chown nvr-web:nvr-web /var/lib/nvr/setup.token; chmod 0600 /var/lib/nvr/setup.token
+  if [ ! -s "$TOKEN" ] || [ -z "$(tr -d '0\n' < "$TOKEN")" ]; then
+    (umask 077; openssl rand -hex 24 > "$TOKEN")
+    chown nvr-web:nvr-web "$TOKEN"; chmod 0600 "$TOKEN"
   fi
-  printf '\n  Assistant d'"'"'installation : https://<IP-de-la-VM>/installation\n  Jeton (usage unique) : %s\n\n' "$(cat /var/lib/nvr/setup.token)"
+  printf '\n  Assistant d'"'"'installation : https://<domaine ou IP>/installation\n  Jeton (usage unique) : %s\n\n' "$(cat "$TOKEN")"
 else
+  rm -f "$TOKEN"
   log "Installation déjà terminée : aucun jeton généré."
 fi
 log "Terminé."

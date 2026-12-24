@@ -17,7 +17,8 @@ final class Setup
         $file = (string) config('nvr.setup_token_file');
         $expected = is_file($file) ? trim((string) file_get_contents($file)) : '';
 
-        return $expected !== '' && strlen($given) >= 16 && hash_equals($expected, trim($given));
+        // Un jeton « brûlé » (zéros) ou trop court n'est jamais valide.
+        return strlen($expected) >= 16 && trim($expected, '0') !== '' && strlen($given) >= 16 && hash_equals($expected, trim($given));
     }
 
     public static function burnToken(): void
@@ -25,8 +26,9 @@ final class Setup
         $file = (string) config('nvr.setup_token_file');
         if (is_file($file)) {
             // Écrasé puis supprimé : le jeton ne doit pas survivre à l'installation.
-            file_put_contents($file, str_repeat('0', 64));
-            unlink($file);
+            // Même si la suppression échoue (droits du dossier), le jeton est déjà inutilisable : jamais d'erreur 500 pour ça.
+            @file_put_contents($file, str_repeat('0', 64));
+            @unlink($file);
         }
     }
 }

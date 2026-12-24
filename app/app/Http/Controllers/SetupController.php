@@ -51,14 +51,16 @@ class SetupController extends Controller
             }
         }
 
+        // Ordre : tout ce qui peut échouer d'abord, le drapeau « installation terminée » en dernier,
+        // pour qu'un échec laisse l'assistant utilisable au lieu d'un état à moitié fini.
+        Crypto::fromConfig()->ensureKey();
+        $this->requestApply($data['domain'], $proxies, $subnets);
         DB::transaction(function () use ($data, $proxies, $subnets) {
-            Crypto::fromConfig()->ensureKey();
             Settings::set('domain', strtolower($data['domain']));
             Settings::set('trusted_proxies', json_encode(array_values($proxies)));
             Settings::set('scan_subnets', json_encode(array_values($subnets)));
             Settings::set('setup_done', '1');
         });
-        $this->requestApply($data['domain'], $proxies, $subnets);
         Setup::burnToken();
         $request->session()->invalidate();
 

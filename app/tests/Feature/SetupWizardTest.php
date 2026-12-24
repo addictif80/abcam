@@ -59,3 +59,16 @@ it('dépose une demande validable pour l\'assistant root', function () {
 it('refuse l\'accès aux flux tant que les droits ne sont pas implémentés', function () {
     $this->get('/internal/auth/stream')->assertForbidden();
 });
+
+it('n\'accepte jamais un jeton brûlé (zéros)', function () {
+    file_put_contents($this->tokenFile, str_repeat('0', 64));
+    $this->post('/installation/jeton', ['token' => str_repeat('0', 64)])->assertSessionHasErrors('token');
+});
+
+it('ne plante pas si le jeton ne peut pas être supprimé', function () {
+    $this->post('/installation/jeton', ['token' => 'jeton-de-test-0123456789abcdef']);
+    chmod(dirname($this->tokenFile), 0555); // dossier non inscriptible : suppression impossible
+    $r = $this->post('/installation/terminer', ['domain' => 'cam.exemple.fr', 'trusted_proxies' => '192.168.1.2', 'scan_subnets' => '192.168.10.0/24']);
+    chmod(dirname($this->tokenFile), 0755);
+    $r->assertRedirect('/');
+})->skip(fn () => function_exists('posix_geteuid') && posix_geteuid() === 0, 'root ignore les droits de dossier');
