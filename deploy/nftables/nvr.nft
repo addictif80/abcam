@@ -1,6 +1,8 @@
 #!/usr/sbin/nft -f
 # Pare-feu de la VM NVR. Modifiable via les ensembles ci-dessous (voir docs/exploitation).
-flush ruleset
+# Ne touche QUE à sa propre table (jamais `flush ruleset` : Tailscale et fail2ban ont les leurs).
+table inet nvr
+delete table inet nvr
 
 table inet nvr {
     # Sources autorisées pour le panel et le média WebRTC : LAN privé + Tailscale. Internet passe par NPM (dans le LAN).
