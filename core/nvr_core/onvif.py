@@ -167,7 +167,7 @@ class OnvifClient:
 
     # Formulations équivalentes de ContinuousMove : certaines caméras (firmware léger) coupent la connexion quand la durée a une décimale
     # (« PT1.0S ») ou quand un attribut `space` est présent/absent. On essaie dans l'ordre et on mémorise celle qui est acceptée.
-    MOVE_VARIANTS = ("frac", "int", "int_space", "none")
+    MOVE_VARIANTS = ("int", "int_space", "none", "frac")   # « int » en premier : durée entière, acceptée par les Tapo (la décimale fait couper la connexion)
     SPACE_PT = "http://www.onvif.org/ver10/tptz/PanTiltSpaces/VelocityGenericSpace"
     SPACE_Z = "http://www.onvif.org/ver10/tptz/ZoomSpaces/VelocityGenericSpace"
 

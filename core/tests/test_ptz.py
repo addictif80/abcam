@@ -37,7 +37,7 @@ def test_mouvement_continu_borne_et_arret(cam):
     cl = client(cam)
     cl.continuous_move(3.0, -9.0, 0.25, seconds=99)
     m = cam.state["moves"][0]
-    assert (m["pan"], m["tilt"], m["zoom"]) == (1.0, -1.0, 0.25) and m["timeout"] == "PT5.0S"   # vitesses et durée plafonnées
+    assert (m["pan"], m["tilt"], m["zoom"]) == (1.0, -1.0, 0.25) and m["timeout"] == "PT5S"   # vitesses et durée plafonnées
     cl.continuous_move(0, 0, 0)
     assert cam.state["stops"] == 1                                                              # vitesse nulle = arrêt
     cl.stop()
@@ -127,7 +127,7 @@ def test_echec_de_lecture_des_capacites_non_memorise():
         c.close()
 
 
-@pytest.mark.parametrize("quirk,expected", [(None, "frac"), ("int_only", "int"), ("space_needed", "int_space"), ("no_timeout", "none")])
+@pytest.mark.parametrize("quirk,expected", [(None, "int"), ("int_only", "int"), ("space_needed", "int_space"), ("no_timeout", "none")])
 def test_mouvement_s_adapte_a_la_camera(quirk, expected):
     c = FakePtzCamera(quirk=quirk)
     try:
@@ -164,6 +164,6 @@ def test_camera_qui_ne_repond_jamais_a_un_mouvement():
         cl = client(c)
         with pytest.raises(OnvifError, match="réponse invalide"):
             cl.continuous_move(0.5, 0.0, 0.0)
-        assert [v for v, _ in cl.move_log] == ["frac", "int", "int_space", "none"]
+        assert [v for v, _ in cl.move_log] == ["int", "int_space", "none", "frac"]
     finally:
         c.close()
