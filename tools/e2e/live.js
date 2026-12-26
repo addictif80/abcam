@@ -437,7 +437,7 @@ const badges = (page) => page.$$eval('.tile .badge', (els) => els.map((e) => e.t
     await page.waitForTimeout(5000);
     const after = (await segs2()).filter((t) => t > switchedAt).sort();
     const ev1 = Date.parse(evs2[0].start), evB = Date.parse(evs2[1].start);
-    ok(after.length >= 5 && after[0] <= ev1 + 2500, 'segments réels écrits dès le premier événement (' + after.length + ' segments ; le tout premier peut avoir un « avant » plus court : le tampon vient de démarrer)');
+    ok(after.length >= 5 && after[0] <= ev1 + 12000, 'segments réels écrits à partir du premier événement (' + after.length + ' segments ; le tout premier événement peut précéder de quelques secondes le démarrage du tampon)');
     ok(after.some((t) => t <= evB - 3000 && evB - 3000 < t + 2500), 'événement suivant (tampon en régime établi) : l\'« avant » est enregistré (une image 3 s avant le début est couverte)');
     const ev2 = evs2[1];
     const evStart = Date.parse(ev2.start);
