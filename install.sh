@@ -195,9 +195,9 @@ if [ "$REQUIRE_MOUNT" = 0 ]; then
   install -d -m 0755 "$STORAGE"
 fi
 if [ "$REQUIRE_MOUNT" = 0 ] || mountpoint -q "$STORAGE"; then
-  install -d -m 0750 -o nvr-core -g nvr-core "$STORAGE/rec"
+  install -d -m 0750 -o nvr-core -g nvr-core "$STORAGE/rec" "$STORAGE/ev"   # enregistrements ET images/clips d'événements
   [ -f "$STORAGE/.nvr-volume" ] || { date -u +%FT%TZ > "$STORAGE/.nvr-volume"; chmod 0644 "$STORAGE/.nvr-volume"; }
-  chgrp nvr-stream "$STORAGE/rec"; chmod 0750 "$STORAGE/rec"
+  chgrp nvr-stream "$STORAGE/rec" "$STORAGE/ev"; chmod 0750 "$STORAGE/rec" "$STORAGE/ev"   # Nginx (groupe nvr-stream) peut les servir
 else
   warn "$STORAGE n'est PAS un point de montage : aucun témoin créé, l'enregistrement restera désactivé."
 fi

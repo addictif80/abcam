@@ -69,6 +69,16 @@ class EventManager:
             self.end(cam, now)
 
     # --- image + vignette -----------------------------------------------------------------------------------------------
+    def _ensure_dir(self, cam: int) -> bool:
+        """Crée ev/cam<ID>. Sans droit d'écriture (dossier racine appartenant à root), l'erreur est EXPLICITE au lieu d'un échec silencieux."""
+        try:
+            (self.root / "ev" / f"cam{cam}").mkdir(parents=True, exist_ok=True)
+            return True
+        except OSError as e:
+            self.last_error = f"impossible de créer {self.root}/ev/cam{cam} ({e.strerror}) : relancez install.sh (il crée {self.root}/ev pour nvr-core)"
+            log.error(self.last_error)
+            return False
+
     def _paths(self, cam: int, eid: int, started: datetime, ext: str) -> str:
         return f"ev/cam{cam}/{started.strftime(STAMP)}_{eid}{ext}"
 
@@ -95,7 +105,8 @@ class EventManager:
     def _store_image(self, cam: int, eid: int, started: datetime, jpg: bytes | None = None, from_file: Path | None = None) -> bool:
         """Écrit l'image (octets JPEG, ou extraite d'un fichier vidéo) + la vignette, puis met la ligne à jour."""
         img, thumb = self._paths(cam, eid, started, ".jpg"), self._paths(cam, eid, started, "_t.jpg")
-        (self.root / "ev" / f"cam{cam}").mkdir(parents=True, exist_ok=True)
+        if not self._ensure_dir(cam):
+            return False
         if jpg is not None:
             (self.root / img).write_bytes(jpg)
         elif from_file is not None:
@@ -130,7 +141,8 @@ class EventManager:
                 log.warning("événement %s : aucun média pour le clip", eid)
                 return
             out = self._paths(cam, eid, start, ".mp4")
-            (self.root / "ev" / f"cam{cam}").mkdir(parents=True, exist_ok=True)
+            if not self._ensure_dir(cam):
+                return
             offset = max(0.0, (w0 - files[0][0]).total_seconds())
             with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False) as lst:
                 for f in files:

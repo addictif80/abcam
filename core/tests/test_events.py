@@ -154,3 +154,23 @@ def test_image_de_secours_extraite_du_clip_quand_go2rtc_ne_donne_rien(db, tmp_pa
         assert img.read_bytes()[:2] == b"\xff\xd8" and probe(img)[2] == 1280 and probe(thumb)[2] == 320
     finally:
         stop_all(motion, rec, ring)
+
+
+def test_dossier_ev_non_inscriptible_erreur_explicite(db, tmp_path, monkeypatch):
+    """Cas réel de l'installation : /mnt/nvr appartient à root, nvr-core ne peut pas créer « ev ». L'erreur doit être claire, pas silencieuse."""
+    root = tmp_path / "nvr"
+    (root / "rec").mkdir(parents=True)
+    (root / ".nvr-volume").write_text("x")
+    ev = EventManager(db, str(root), False, lambda cam: b"\xff\xd8\xff", None, segment_s=3)
+    real = Path.mkdir
+
+    def deny(self, *a, **k):
+        if "/ev" in str(self):
+            raise PermissionError(13, "Permission denied")
+        return real(self, *a, **k)
+    monkeypatch.setattr(Path, "mkdir", deny)
+    ev.configure(1, DetectCfg(enabled=True), 5, 15)
+    eid = ev.start(1, time.time(), 0.05, None)
+    assert wait(lambda: ev.last_error, 10)
+    assert "relancez install.sh" in ev.last_error and "Permission denied" in ev.last_error and "ev/cam1" in ev.last_error
+    assert db.one("SELECT image_path FROM events WHERE id = ?", (eid,))["image_path"] is None           # l'événement existe quand même
