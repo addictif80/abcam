@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from . import retention
+from . import retention, schedule
 from .db import Db, to_db
 from .storage import volume_ready
 
@@ -32,13 +32,15 @@ class RecCfg:
     audio: bool = False
     pre_s: int = 5
     post_s: int = 15
+    schedule: dict | None = None                  # planning hebdomadaire (mode « schedule »)
 
 
 def parse_cfg(raw) -> RecCfg:
     if not isinstance(raw, dict):
         return RecCfg()
     mode = raw.get("mode") if raw.get("mode") in ("off", "continuous", "event", "schedule") else "off"
-    return RecCfg(mode, bool(raw.get("audio")), max(0, min(60, int(raw.get("pre_s") or 5))), max(0, min(300, int(raw.get("post_s") or 15))))
+    return RecCfg(mode, bool(raw.get("audio")), max(0, min(60, int(raw.get("pre_s") or 5))), max(0, min(300, int(raw.get("post_s") or 15))),
+                  raw.get("schedule") if isinstance(raw.get("schedule"), dict) else None)
 
 
 def build_cmd(ffmpeg: str, rtsp_port: int, cam_id: int, root: str, audio: bool, segment_s: int) -> list[str]:
@@ -152,14 +154,27 @@ class RecorderManager:
         self.lock = threading.RLock()
         self.last_maintenance = 0.0
         self.extra_maintenance = []                   # rappels supplémentaires (exports expirés, images de chronologie) appelés avec la date
+        self.on_tick = []                             # rappels appelés à chaque tick (5 s) : le planning peut changer le mode actif d'une caméra
+        self.cams: dict[int, RecCfg] = {}             # configuration reçue (le mode effectif se déduit du planning à l'instant présent)
 
     def volume_ok(self) -> bool:
         return volume_ready(self.root, self.require_mount)
 
+    def effective_mode(self, cid: int) -> str:
+        c = self.cams.get(cid)
+        return schedule.effective_mode({"mode": c.mode, "schedule": c.schedule}, self.clock()) if c else "off"
+
     def apply(self, cams: dict[int, RecCfg]) -> None:
-        """Démarre/arrête/reconfigure les enregistreurs selon la configuration reçue (mode continu uniquement ici ; autres modes : lots suivants)."""
+        """Mémorise la configuration puis l'applique à l'instant présent."""
         with self.lock:
-            want = {cid: c for cid, c in cams.items() if c.mode == "continuous"}
+            self.cams = dict(cams)
+            self.reconcile()
+
+    def reconcile(self) -> None:
+        """Démarre / arrête / reconfigure les enregistreurs continus selon le MODE EFFECTIF (mode fixe, ou fenêtre du planning à cet instant).
+        Les modes « sur événement » n'utilisent pas d'enregistreur continu : voir eventrec."""
+        with self.lock:
+            want = {cid: RecCfg("continuous", c.audio, c.pre_s, c.post_s) for cid, c in self.cams.items() if self.effective_mode(cid) == "continuous"}
             for cid in [c for c in self.recorders if c not in want or self.recorders[c].cfg != want[c]]:
                 self.recorders.pop(cid).stop()
             for cid, c in want.items():
@@ -195,6 +210,12 @@ class RecorderManager:
 
     def tick(self) -> None:
         """Garde-fous (toutes les 5 s) : volume présent, espace libre ; entretien (toutes les 5 min) : purge + réconciliation."""
+        for fn in self.on_tick:
+            try:
+                fn()
+            except Exception:  # noqa: BLE001
+                log.exception("rappel de supervision")
+        self.reconcile()
         if not self.volume_ok():
             return                                    # les enregistreurs se mettent seuls en attente ; rien n'est touché
         need, target = self.free_target()

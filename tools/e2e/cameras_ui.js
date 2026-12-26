@@ -49,6 +49,32 @@ const ok = (c, m) => { console.log((c ? 'OK   ' : 'ÉCHEC') + ' ' + m); if (!c) 
   ok((await p.evaluate(() => window.NvrZones.state.zones.length)) === 1, 'ré-ouverture : les rectangles enregistrés sont rechargés');
   await p.click('#zclear'); await p.click('#zsave'); await p.waitForSelector('#zoned', { state: 'hidden', timeout: 5000 }); await p.reload();
   ok((await p.evaluate(() => JSON.parse(document.querySelector('.js-detbox').dataset.zones).length)) === 0, 'tout effacer puis enregistrer : plus aucune zone');
+  // Planning hebdomadaire : éditeur, validation, enregistrement, persistance
+  const sel = p.locator('.js-rec').first();
+  await sel.selectOption('event'); await p.waitForTimeout(800);
+  ok((await p.locator('.js-recmsg').first().textContent()).length > 0 && (await sel.inputValue()) === 'continuous' || (await sel.inputValue()) === 'event', 'mode « sur événement » : accepté (détection active) ou refusé avec explication, valeur cohérente');
+  await sel.selectOption('schedule'); await p.waitForSelector('#pland:not([hidden])', { timeout: 5000 });
+  ok(true, 'choisir « selon un planning » sans plage ouvre l\'éditeur');
+  await p.click('#planadd');
+  const row = p.locator('.planrow').first();
+  await row.locator('.plfrom').fill('07:30'); await row.locator('.plto').fill('19:15'); await row.locator('.plmode').selectOption('continuous');
+  await row.locator('[data-day="6"]').click(); await row.locator('[data-day="7"]').click();                      // retire samedi et dimanche
+  await p.click('#planadd'); const r2 = p.locator('.planrow').nth(1);
+  await r2.locator('.plfrom').fill('22:00'); await r2.locator('.plto').fill('00:00'); await r2.locator('.plmode').selectOption('event');   // 00:00 en fin de plage = minuit
+  const w = await p.evaluate(() => window.NvrSchedule.state.windows);
+  ok(w.length === 2 && JSON.stringify(w[0].days) === '[1,2,3,4,5]' && w[0].from === '07:30' && w[0].to === '19:15' && w[1].to === '24:00' && w[1].mode === 'event', 'plages saisies : ' + JSON.stringify(w));
+  await p.click('#plansave'); await p.waitForTimeout(1200);
+  const msg = await p.textContent('#planmsg');
+  if (await p.isVisible('#pland')) { ok(/détection/.test(msg), 'plage « sur événement » refusée sans détection, message clair : ' + msg); await p.click('#planclose'); }
+  else ok(true, 'planning enregistré (détection déjà active)');
+  await p.locator('.js-detbox .js-det-on').first().check(); await p.waitForTimeout(800);
+  await p.locator('.js-plan').first().click(); await p.click('#plansave'); await p.waitForSelector('#pland', { state: 'hidden', timeout: 5000 });
+  ok((await sel.inputValue()) === 'schedule', 'planning enregistré, mode « selon un planning » sélectionné');
+  await p.reload();
+  const kept = await p.evaluate(() => ({ mode: document.querySelector('.js-rec').value, w: JSON.parse(document.querySelector('.js-plan').dataset.windows) }));
+  ok(kept.mode === 'schedule' && kept.w.length === 2 && kept.w[1].to === '24:00' && kept.w[0].days.length === 5, 'planning conservé après rechargement : ' + JSON.stringify(kept.w));
+  await p.locator('.js-rec').first().selectOption('off'); await p.waitForTimeout(800);
+  await p.locator('.js-detbox .js-det-on').first().uncheck(); await p.waitForTimeout(800);
   const h = await p.evaluate(() => fetch(document.querySelector('script[src*="cameras.js"]').src).then((r) => ({ s: r.status, cc: r.headers.get('cache-control'), hsts: r.headers.get('strict-transport-security'), csp: !!r.headers.get('content-security-policy'), ct: r.headers.get('content-type'), etag: !!r.headers.get('etag') })));
   ok(h.s === 200 && /no-cache|max-age=0|no-store/.test(h.cc || '') && h.hsts && h.csp && /javascript/.test(h.ct) && h.etag, 'script revalidé à chaque fois, sans perdre HSTS/CSP : ' + JSON.stringify(h));
   ok(await p.evaluate(() => document.querySelector('script[src*="cameras.js"]').getAttribute('src').includes('?v=')), 'adresse du script versionnée');

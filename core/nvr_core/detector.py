@@ -84,6 +84,7 @@ class MotionThread(threading.Thread):
                 self.mgr.events.start(self.cam, d.at, d.area, d.bbox)
             else:
                 self.mgr.events.end(self.cam, d.at)
+        self.mgr.events.rollover(self.cam, now)
 
 
 class MotionManager:

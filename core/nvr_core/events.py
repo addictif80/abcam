@@ -27,6 +27,9 @@ def _run(cmd: list[str], timeout: int = 60) -> bool:
         return False
 
 
+MAX_EVENT_S = 600          # un mouvement ininterrompu (arbre dans le vent, projecteur) est découpé en événements de 10 minutes au plus
+
+
 class EventManager:
     def __init__(self, db: Db, root: str, require_mount: bool, frame_grabber, ring=None, segment_s: int = 60, ffmpeg: str | None = None, clock=time.time):
         self.db, self.root, self.require_mount = db, Path(root), require_mount
@@ -34,9 +37,12 @@ class EventManager:
         self.ring, self.segment_s, self.clock = ring, segment_s, clock
         self.ffmpeg = ffmpeg or shutil.which("ffmpeg") or "ffmpeg"
         self.open: dict[int, int] = {}            # caméra -> id de l'événement en cours
+        self.open_since: dict[int, float] = {}
         self.cfgs: dict[int, tuple[DetectCfg, int, int]] = {}     # caméra -> (détection, pré-roll, post-roll)
         self.lock = threading.Lock()
         self.on_event = None                      # rappel(event_id, camera_id) : notifications (phase 4), mise en évidence
+        self.recorder = None                      # EventRecorder : enregistrement « sur événement » (copie du tampon sur le disque)
+        self.mode_of = None                       # callable(camera_id) -> 'continuous' | 'event' | 'off' (mode effectif, planning compris)
         self.last_error: str | None = None        # dernier problème d'image/clip (visible dans /rec/status)
         self.stats = {"images": 0, "images_from_clip": 0, "clips": 0, "image_failures": 0}
 
@@ -49,6 +55,9 @@ class EventManager:
         eid = self.db.execute("INSERT INTO events (camera_id, started_at, type, confidence, source, bbox, locked) VALUES (?,?,?,?,?,?,0)",
                               (cam, to_db(datetime.fromtimestamp(at, timezone.utc)), "motion", confidence(area, cfg), "motion", json.dumps(bbox) if bbox else None))
         self.open[cam] = eid
+        self.open_since[cam] = at
+        if self.recorder:
+            self.recorder.on_start(cam, at, pre)
         threading.Thread(target=self._capture, args=(cam, eid, at), daemon=True, name=f"ev-img-{eid}").start()
         if self.on_event:
             try:
@@ -59,11 +68,21 @@ class EventManager:
 
     def end(self, cam: int, at: float) -> None:
         eid = self.open.pop(cam, None)
+        self.open_since.pop(cam, None)
         if not eid:
             return
         self.db.execute("UPDATE events SET ended_at = ? WHERE id = ?", (to_db(datetime.fromtimestamp(at, timezone.utc)), eid))
         _, pre, post = self.cfgs.get(cam, (DetectCfg(), 5, 15))
+        if self.recorder:
+            self.recorder.on_end(cam, at, post)
         threading.Thread(target=self._clip, args=(cam, eid, pre, post), daemon=True, name=f"ev-clip-{eid}").start()
+
+    def rollover(self, cam: int, now: float) -> None:
+        """Découpe un événement trop long : clôt celui-ci (avec son clip) et en ouvre aussitôt un autre, sans trou."""
+        t0 = self.open_since.get(cam)
+        if t0 is not None and cam in self.open and now - t0 > MAX_EVENT_S:
+            self.end(cam, now)
+            self.start(cam, now, 0.03, None)
 
     def close_all(self, now: float) -> None:
         for cam in list(self.open):
@@ -134,8 +153,6 @@ class EventManager:
                 files = self._sources(cam, w0, w1)
                 if files and files[-1][1] >= w1 - timedelta(seconds=1.5):
                     break
-                if not self._recording_continuous(cam) and files:
-                    break                                         # tampon glissant : tout est déjà là
                 time.sleep(1)
             files = self._sources(cam, w0, w1)
             if not files:
@@ -160,10 +177,6 @@ class EventManager:
                 (self.root / out).unlink(missing_ok=True)
         except Exception:  # noqa: BLE001
             log.exception("clip d'événement %s", eid)
-
-    def _recording_continuous(self, cam: int) -> bool:
-        r = self.db.one("SELECT record_mode FROM cameras WHERE id = ?", (cam,))
-        return bool(r and r["record_mode"] == "continuous")
 
     def _sources(self, cam: int, w0: datetime, w1: datetime) -> list[tuple[datetime, datetime, str]]:
         """(début, fin, chemin absolu) des fichiers qui couvrent [w0, w1] : segments enregistrés, sinon tampon glissant."""

@@ -22,7 +22,7 @@ const badges = (page) => page.$$eval('.tile .badge', (els) => els.map((e) => e.t
   const browser = await chromium.launch({ args: ['--ignore-certificate-errors'] });
   const ctx = await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 900, height: 900 } });
   const page = await ctx.newPage();
-  const errors = []; const bad = []; page.on('pageerror', (e) => errors.push(String(e))); page.on('response', (r) => { if (r.status() >= 400 && !/\/_s\/ws/.test(r.url())) bad.push(r.status() + ' ' + r.url()); });
+  const errors = []; const bad = []; page.on('pageerror', (e) => errors.push(String(e))); page.on('response', (r) => { if (r.status() >= 400 && !/\/_s\/ws/.test(r.url()) && !(r.status() === 422 && /\/cameras\/2\/enregistrement/.test(r.url()))) bad.push(r.status() + ' ' + r.url()); });
   if (process.env.E2E_DEBUG) { page.on('websocket', (ws) => { console.log('WS ouvert', ws.url()); ws.on('framesent', (f) => console.log('  >', String(f.payload).slice(0, 80))); ws.on('framereceived', (f) => console.log('  <', String(f.payload).slice(0, 80))); ws.on('close', () => console.log('WS fermé')); }); page.on('console', (m) => console.log('console:', m.type(), m.text())); page.on('response', (r) => { if (r.url().includes('/js/') || r.status() >= 400) console.log('http', r.status(), r.url()); }); }
   await login(page, 'adm');
 
@@ -413,6 +413,51 @@ const badges = (page) => page.$$eval('.tile .badge', (els) => els.map((e) => e.t
     await page.click('#camchips [data-cam="2"]'); await page.waitForFunction(() => window.NvrPlayback.state.lanes === 1, null, { timeout: 5000 });
     ok(true, 'caméra retirée de la lecture synchronisée');
     await page.goto('https://127.0.0.1/');
+  }
+
+  // 6g. Enregistrement « sur événement » et « selon un planning » (vrai FFmpeg, vraie détection, vrai planning)
+  {
+    const csrfPost = (url, body) => page.evaluate(([u, b]) => fetch(u, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'X-CSRF-TOKEN': document.querySelector('meta[name=csrf-token]').content }, body: JSON.stringify(b) }).then(async (r) => [r.status, await r.json().catch(() => ({}))]), [url, body]);
+    const state = () => page.evaluate(() => fetch('/stockage/etat').then((r) => r.json()));
+    const segs2 = () => page.evaluate(() => fetch('/rec/2/range?from=' + new Date(Date.now() - 7200000).toISOString() + '&to=' + new Date(Date.now() + 3600000).toISOString()).then((r) => r.json()).then((j) => j.segments.map((s) => Date.parse(s.start))));
+    await page.goto('https://127.0.0.1/');
+    let r = await csrfPost('/cameras/2/enregistrement', { mode: 'event', audio: false });
+    ok(r[0] === 422 && /détection/.test(r[1].message || ''), 'mode « sur événement » refusé tant que la détection est coupée : ' + (r[1].message || '').slice(0, 60));
+    ok((await csrfPost('/cameras/2/detection', { enabled: true, sensitivity: 6, pre_s: 5, post_s: 6, zones: [], masks: [] }))[0] === 200, 'détection activée sur la caméra 2');
+    const before = await segs2(); const switchedAt = Date.now();
+    ok((await csrfPost('/cameras/2/enregistrement', { mode: 'event', audio: false }))[0] === 200, 'caméra 2 : enregistrement sur événement');
+    let st = await state();
+    for (let i = 0; i < 20 && st.modes['2'] !== 'event'; i++) { await page.waitForTimeout(500); st = await state(); }
+    ok(st.modes['2'] === 'event' && !st.cameras['2'], 'mode effectif « event », plus aucun enregistreur continu sur la caméra 2 : ' + JSON.stringify({ mode: st.modes['2'], rec: st.cameras['2'] || null }));
+    await page.waitForTimeout(4000);
+    ok((await segs2()).filter((t) => t > switchedAt).length === 0, 'rien n\'est écrit sur le disque tant qu\'il ne se passe rien');
+    let ev2 = null;                                                    // le plus ancien événement de la caméra 2 dont le clip est prêt
+    for (let i = 0; i < 100 && !ev2; i++) { await page.waitForTimeout(1500); ev2 = (await page.evaluate(() => fetch('/evenements/liste?camera=2').then((r) => r.json()).then((j) => j.events))).filter((e) => e.has_clip).at(-1) || null; }
+    ok(!!ev2 && ev2.has_clip, 'un événement de la caméra 2 est détecté, avec son clip');
+    await page.waitForTimeout(5000);
+    const after = (await segs2()).filter((t) => t > switchedAt).sort();
+    const evStart = Date.parse(ev2.start);
+    ok(after.length >= 5 && after[0] >= evStart - 5000 - 4000 && after[0] <= evStart, 'segments réels enregistrés à partir de ≈ 5 s avant l\'événement (' + after.length + ' segments, premier à ' + Math.round((evStart - after[0]) / 1000) + ' s avant le début)');
+    await page.goto('https://127.0.0.1/lecture?cams=2&t=' + encodeURIComponent(new Date(evStart - 3000).toISOString()));
+    await page.waitForFunction(() => window.NvrPlayback && window.NvrPlayback.state.ready, null, { timeout: 15000 });
+    ok(await page.waitForFunction(() => { const v = [...document.querySelectorAll('.pbvideo')].find((x) => !x.hidden); return v && v.videoWidth === 1280 && v.currentTime > 0.3; }, null, { timeout: 20000 }).then(() => true).catch(() => false), 'la relecture lit l\'enregistrement sur événement de la caméra 2');
+    await page.goto('https://127.0.0.1/');
+    // planning : une plage qui couvre l'instant présent (continu), puis une plage qui ne le couvre pas
+    const all = [1, 2, 3, 4, 5, 6, 7];
+    r = await csrfPost('/cameras/2/enregistrement', { mode: 'schedule', audio: false, schedule: { windows: [{ days: all, from: '00:00', to: '24:00', mode: 'continuous' }] } });
+    ok(r[0] === 200, 'planning « 24 h/24 continu » enregistré');
+    for (let i = 0; i < 40 && !((await state()).cameras['2'] && (await state()).cameras['2'].state === 'recording'); i++) await page.waitForTimeout(500);
+    st = await state();
+    ok(st.modes['2'] === 'continuous' && st.cameras['2'] && st.cameras['2'].state === 'recording', 'le planning démarre l\'enregistrement continu : ' + JSON.stringify({ mode: st.modes['2'], rec: st.cameras['2'] && st.cameras['2'].state }));
+    const hh = parseInt(new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Paris', hour: '2-digit', hourCycle: 'h23' }).format(new Date()), 10);
+    const p2 = (n) => String((hh + n) % 24).padStart(2, '0') + ':00';
+    r = await csrfPost('/cameras/2/enregistrement', { mode: 'schedule', audio: false, schedule: { windows: [{ days: all, from: p2(2), to: p2(3), mode: 'continuous' }] } });
+    ok(r[0] === 200, 'planning hors de l\'heure actuelle (' + p2(2) + ' → ' + p2(3) + ') enregistré');
+    for (let i = 0; i < 30 && (await state()).cameras['2']; i++) await page.waitForTimeout(500);
+    st = await state();
+    ok(st.modes['2'] === 'off' && !st.cameras['2'], 'hors plage : l\'enregistrement s\'arrête : ' + JSON.stringify({ mode: st.modes['2'], rec: st.cameras['2'] || null }));
+    ok((await csrfPost('/cameras/2/enregistrement', { mode: 'schedule', audio: false, schedule: { windows: [{ days: [1], from: '25:00', to: '26:00', mode: 'continuous' }] } }))[0] === 422, 'planning invalide refusé');
+    ok((await csrfPost('/cameras/2/enregistrement', { mode: 'off', audio: false }))[0] === 200, 'caméra 2 remise à « arrêté »');
   }
 
   // 7. Droits : un « viewer » sans caméra n'obtient aucun flux (même en connaissant l'adresse)

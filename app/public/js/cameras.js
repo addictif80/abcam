@@ -20,8 +20,11 @@
   const recSave = async (id) => {
     const mode = document.querySelector('.js-rec[data-id="' + id + '"]').value, audio = document.querySelector('.js-audio[data-id="' + id + '"]').checked;
     const msg = document.querySelector('.js-recmsg[data-id="' + id + '"]'); msg.textContent = '…';
+    if (mode === 'schedule' && JSON.parse(document.querySelector('.js-plan[data-id="' + id + '"]').dataset.windows || '[]').length === 0) { msg.textContent = 'Définissez d\'abord le planning.'; document.querySelector('.js-plan[data-id="' + id + '"]').click(); return; }
     const r = await api('POST', '/cameras/' + id + '/enregistrement', { mode, audio });
-    msg.textContent = r.status === 200 ? (r.data.sync ? 'enregistré' : 'enregistré (synchronisation différée)') : 'refusé';
+    msg.textContent = r.status === 200 ? (r.data.sync ? 'enregistré' : 'enregistré (synchronisation différée)') : (r.data && r.data.message ? r.data.message : 'refusé');
+    if (r.status !== 200) document.querySelector('.js-rec[data-id="' + id + '"]').value = document.querySelector('.js-rec[data-id="' + id + '"]').dataset.saved || 'off';
+    else document.querySelector('.js-rec[data-id="' + id + '"]').dataset.saved = mode;
   };
   document.querySelectorAll('.js-rec, .js-audio').forEach((e) => e.addEventListener('change', () => recSave(e.dataset.id)));
   document.querySelectorAll('.js-detbox').forEach((box) => {

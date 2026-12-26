@@ -16,7 +16,8 @@
             <button class="sec sm js-del" data-id="{{ $c->id }}">Supprimer</button>
             <div class="row" style="flex-basis:100%">
                 <label style="margin:0;font-weight:400">Enregistrement
-                    <select class="js-rec" data-id="{{ $c->id }}" style="width:auto"><option value="off" @selected($c->record_mode === 'off')>Arrêté</option><option value="continuous" @selected($c->record_mode === 'continuous')>Continu</option></select></label>
+                    <select class="js-rec" data-id="{{ $c->id }}" data-saved="{{ $c->record_mode }}" style="width:auto"><option value="off" @selected($c->record_mode === 'off')>Arrêté</option><option value="continuous" @selected($c->record_mode === 'continuous')>Continu</option><option value="event" @selected($c->record_mode === 'event')>Sur événement</option><option value="schedule" @selected($c->record_mode === 'schedule')>Selon un planning</option></select></label>
+                <button type="button" class="sec sm js-plan" data-id="{{ $c->id }}" data-name="{{ $c->name }}" data-windows='@json($c->record_schedule["windows"] ?? [])'>Planning…</button>
                 <label style="margin:0;font-weight:400;display:flex;gap:.3rem;align-items:center"><input type="checkbox" class="js-audio" data-id="{{ $c->id }}" style="width:auto" @checked($c->record_audio)> Audio</label>
                 <span class="js-recmsg muted" data-id="{{ $c->id }}"></span>
             </div>
@@ -69,6 +70,20 @@
     </details>
     @endif
 @endsection
+<div id="pland" hidden style="position:fixed;inset:0;z-index:50;background:#000c;overflow:auto;padding:.6rem">
+    <div class="card" style="max-width:44rem;margin:0 auto">
+        <strong>Planning d'enregistrement : <span id="planname"></span></strong>
+        <p class="muted" style="margin:.3rem 0">Heures locales du serveur. Hors des plages ci-dessous, rien n'est enregistré. <b>Continu</b> : enregistrement permanent. <b>Sur événement</b> : seulement autour des mouvements détectés (avant et après réglables) ; la détection de mouvement doit être activée. Si deux plages se chevauchent, « continu » l'emporte. « 00:00 » en fin de plage signifie minuit.</p>
+        <div id="planrows"></div>
+        <div class="row" style="gap:.3rem;margin:.4rem 0">
+            <button id="planadd" class="sec sm" type="button">+ Ajouter une plage</button>
+            <button id="planall" class="sec sm" type="button">24 h/24 en continu</button>
+            <button id="planwork" class="sec sm" type="button">Jours ouvrés 8 h–18 h</button>
+            <button id="plannight" class="sec sm" type="button">Nuit sur événement</button>
+        </div>
+        <div class="row" style="gap:.3rem"><button id="plansave" class="sm" type="button">Enregistrer et activer</button><button id="planclose" class="sec sm" type="button">Fermer</button><span id="planmsg" class="muted" aria-live="polite"></span></div>
+    </div>
+</div>
 <div id="zoned" hidden style="position:fixed;inset:0;z-index:50;background:#000c;overflow:auto;padding:.6rem">
     <div class="card" style="max-width:56rem;margin:0 auto">
         <strong>Zones et masques : <span id="zname"></span></strong>
@@ -89,5 +104,6 @@
 </div>
 @push('scripts')
 <script src="{{ \App\Support\Assets::js('zones.js') }}" defer></script>
+<script src="{{ \App\Support\Assets::js('schedule.js') }}" defer></script>
 <script src="{{ \App\Support\Assets::js('cameras.js') }}" defer></script>
 @endpush

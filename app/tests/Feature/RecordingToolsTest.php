@@ -204,3 +204,76 @@ it('l\'écran Caméras contient l\'éditeur de zones, sans script en ligne, et t
     expect(array_values(array_filter(array_unique($m[1]), fn ($id) => ! str_contains($html, 'id="'.$id.'"'))))->toBe([]);
     expect($html)->toMatch('#src="/js/zones\.js\?v=\d+"#');
 });
+
+it('enregistrement sur événement : exige la détection, et la détection ne peut pas être coupée tant qu\'il est actif', function () {
+    $id = $this->cam->id;
+    $this->cam->setCredentials('u', 'p');
+    ($this->as)($this->user);
+    $this->postJson("/cameras/$id/enregistrement", ['mode' => 'event', 'audio' => false])->assertForbidden();
+    ($this->as)($this->admin);
+    $r = $this->postJson("/cameras/$id/enregistrement", ['mode' => 'event', 'audio' => false])->assertStatus(422);
+    expect($r->json('message'))->toContain('détection de mouvement')->and($this->cam->fresh()->record_mode)->not->toBe('event');
+    $this->postJson("/cameras/$id/detection", ['enabled' => true, 'sensitivity' => 5, 'pre_s' => 5, 'post_s' => 15])->assertOk();
+    $this->postJson("/cameras/$id/enregistrement", ['mode' => 'event', 'audio' => false])->assertOk();
+    expect($this->cam->fresh()->record_mode)->toBe('event');
+    $this->postJson("/cameras/$id/detection", ['enabled' => false, 'sensitivity' => 5, 'pre_s' => 5, 'post_s' => 15])->assertStatus(422)->assertJsonPath('message', fn ($m) => str_contains($m, 'sur événement'));
+    expect($this->cam->fresh()->detect['enabled'])->toBeTrue();
+    $this->postJson("/cameras/$id/enregistrement", ['mode' => 'off', 'audio' => false])->assertOk();
+    $this->postJson("/cameras/$id/detection", ['enabled' => false, 'sensitivity' => 5, 'pre_s' => 5, 'post_s' => 15])->assertOk();
+});
+
+it('planning hebdomadaire : validé strictement, enregistré, envoyé à nvr-core avec le fuseau du serveur', function () {
+    $id = $this->cam->id;
+    $this->cam->setCredentials('u', 'p');
+    ($this->as)($this->admin);
+    $win = ['days' => [1, 2, 3, 4, 5], 'from' => '08:00', 'to' => '18:30', 'mode' => 'continuous'];
+    $this->postJson("/cameras/$id/enregistrement", ['mode' => 'schedule', 'audio' => false])->assertStatus(422);                                   // aucun planning
+    $this->postJson("/cameras/$id/enregistrement", ['mode' => 'schedule', 'audio' => false, 'schedule' => ['windows' => []]])->assertStatus(422);
+    $this->postJson("/cameras/$id/enregistrement", ['mode' => 'schedule', 'audio' => false, 'schedule' => ['windows' => [$win, ['days' => [6, 7], 'from' => '22:00', 'to' => '24:00', 'mode' => 'continuous']]]])->assertOk();
+    $saved = $this->cam->fresh();
+    expect($saved->record_mode)->toBe('schedule')->and($saved->record_schedule['windows'])->toHaveCount(2)->and($saved->record_schedule['windows'][1]['to'])->toBe('24:00');
+    $sync = collect($this->core->calls)->last(fn ($c) => $c[1] === '/sync');
+    $sent = collect($sync[2]['cameras'])->firstWhere('id', $id)['record'];
+    expect($sent['mode'])->toBe('schedule')->and($sent['schedule']['tz'])->toBe(config('nvr.timezone'))->and($sent['schedule']['windows'][0]['from'])->toBe('08:00');
+    // le mode peut changer sans perdre le planning enregistré
+    $this->postJson("/cameras/$id/enregistrement", ['mode' => 'off', 'audio' => false])->assertOk();
+    expect($this->cam->fresh()->record_schedule['windows'])->toHaveCount(2);
+    $this->postJson("/cameras/$id/enregistrement", ['mode' => 'schedule', 'audio' => false])->assertOk();                                       // reprend le planning existant
+    foreach ([
+        ['days' => [], 'from' => '08:00', 'to' => '09:00', 'mode' => 'continuous'], ['days' => [0], 'from' => '08:00', 'to' => '09:00', 'mode' => 'continuous'],
+        ['days' => [8], 'from' => '08:00', 'to' => '09:00', 'mode' => 'continuous'],
+        ['days' => [1], 'from' => '8h', 'to' => '09:00', 'mode' => 'continuous'], ['days' => [1], 'from' => '24:00', 'to' => '09:00', 'mode' => 'continuous'],
+        ['days' => [1], 'from' => '08:00', 'to' => '25:00', 'mode' => 'continuous'], ['days' => [1], 'from' => '08:00', 'to' => '08:00', 'mode' => 'continuous'],
+        ['days' => [1], 'from' => '08:00', 'to' => '09:00', 'mode' => 'toujours'], ['days' => [1], 'from' => '08:00', 'to' => '09:00'],
+    ] as $bad) {
+        $this->postJson("/cameras/$id/enregistrement", ['mode' => 'schedule', 'audio' => false, 'schedule' => ['windows' => [$bad]]])->assertStatus(422);
+    }
+    $this->postJson("/cameras/$id/enregistrement", ['mode' => 'schedule', 'audio' => false, 'schedule' => ['windows' => array_fill(0, 29, $win)]])->assertStatus(422);   // 28 plages au plus
+    expect($this->cam->fresh()->record_schedule['windows'])->toHaveCount(2);                                                                     // les refus n'ont rien modifié
+    // plusieurs plages qui partagent les mêmes jours sont normales ; un jour répété dans une plage est dédoublonné
+    $this->postJson("/cameras/$id/enregistrement", ['mode' => 'schedule', 'audio' => false, 'schedule' => ['windows' => [$win, $win, ['days' => [3, 3, 4], 'from' => '01:00', 'to' => '02:00', 'mode' => 'continuous']]]])->assertOk();
+    expect($this->cam->fresh()->record_schedule['windows'][2]['days'])->toBe([3, 4])->and($this->cam->fresh()->record_schedule['windows'])->toHaveCount(3);
+});
+
+it('planning avec une plage « sur événement » : exige aussi la détection', function () {
+    $id = $this->cam->id;
+    $this->cam->setCredentials('u', 'p');
+    ($this->as)($this->admin);
+    $plan = ['windows' => [['days' => [1], 'from' => '22:00', 'to' => '06:00', 'mode' => 'event']]];
+    $this->postJson("/cameras/$id/enregistrement", ['mode' => 'schedule', 'audio' => false, 'schedule' => $plan])->assertStatus(422);
+    $this->postJson("/cameras/$id/detection", ['enabled' => true, 'sensitivity' => 5, 'pre_s' => 5, 'post_s' => 15])->assertOk();
+    $this->postJson("/cameras/$id/enregistrement", ['mode' => 'schedule', 'audio' => false, 'schedule' => $plan])->assertOk();
+    $this->postJson("/cameras/$id/detection", ['enabled' => false, 'sensitivity' => 5, 'pre_s' => 5, 'post_s' => 15])->assertStatus(422);
+});
+
+it('l\'écran Caméras propose les 4 modes et l\'éditeur de planning', function () {
+    ($this->as)($this->admin);
+    $html = $this->get('/cameras')->assertOk()->getContent();
+    foreach (['value="off"', 'value="continuous"', 'value="event"', 'value="schedule"', 'js-plan', 'id="pland"'] as $needle) {
+        expect($html)->toContain($needle);
+    }
+    expect($html)->toMatch('#src="/js/schedule\.js\?v=\d+"#');
+    $js = file_get_contents(public_path('js/schedule.js'));
+    preg_match_all('/\$\(\'([A-Za-z0-9_]+)\'\)/', $js, $m);
+    expect(array_values(array_filter(array_unique($m[1]), fn ($id) => ! str_contains($html, 'id="'.$id.'"'))))->toBe([]);
+});

@@ -70,3 +70,25 @@ Pincement à deux doigts sur téléphone ; glisser du temps au doigt sur la chro
 - Déverrouiller une plage ne libère pas les segments situés dans le voisinage (−70 s / +90 s) d'un événement verrouillé : ils restent protégés par celui-ci.
 - La première image des segments d'extrait peut précéder le début demandé de quelques secondes (coupe à l'image clé, sans réencodage).
 - Les modes d'enregistrement « sur événement » et « planning » arrivent au lot 5d.
+
+
+## Lot 5d : enregistrement sur événement et selon un planning (fin de la phase 2)
+
+### Fait
+- **Quatre modes par caméra** (écran Caméras) : Arrêté, Continu, **Sur événement**, **Selon un planning**.
+- **Sur événement** : la caméra n'écrit rien sur le disque tant qu'il ne se passe rien. Le tampon glissant en mémoire (segments de 2 s, 150 s conservées) fournit l'avant ; à chaque détection, ses fichiers sont **copiés sur le disque** comme de vrais segments de la chronologie, de [début − avant] à [fin + après] (réglages avant/après par caméra, 5 s / 15 s par défaut). Un événement long est copié **au fil de l'eau** (toutes les 5 s) : il est conservé en entier même s'il dépasse la taille du tampon. Vidéo non réencodée (les mêmes fichiers que le tampon). Ces segments suivent la rétention, les droits par caméra, le verrouillage et la purge, et se lisent comme tout enregistrement. Nécessite la détection de mouvement (le serveur refuse le mode sinon, et refuse de couper la détection tant qu'un mode « sur événement » l'utilise).
+- **Planning hebdomadaire** : plages (jours de la semaine, début, fin, mode continu ou sur événement), heures locales du serveur (changement d'heure géré), plages traversant minuit (22:00 → 06:00), « 24:00 » en fin de journée, 28 plages au plus, plusieurs plages par jour ; **le continu l'emporte** en cas de chevauchement. Hors plage : rien n'est enregistré. Un planning invalide ou vide n'enregistre jamais rien. Le mode actif est réévalué toutes les 5 s : l'enregistreur continu démarre et s'arrête à l'heure dite, le tampon glissant suit.
+- **Éditeur de planning** : jours en boutons L M M J V S D, heures, mode par plage, préréglages (24 h/24 continu, jours ouvrés 8 h–18 h, nuit sur événement).
+- **Découpage des mouvements sans fin** (arbre dans le vent, projecteur) : un événement ne dépasse pas 10 minutes ; il est clos avec son clip et un autre s'ouvre aussitôt, sans trou.
+- **Correction** : le clip d'un événement issu du seul tampon (détection sans enregistrement) attendait trop peu et pouvait manquer l'« après » ; il attend désormais la fin de la fenêtre.
+- État visible : `/rec/status` indique le mode **effectif** de chaque caméra (planning compris) et les compteurs de l'enregistrement sur événement (segments copiés, erreurs).
+
+### Vérifié
+pytest : planning (priorité du continu, minuit, changement d'heure, entrées invalides), copie du tampon (avant / pendant / après, idempotence, événement long, reprise pendant l'« après », volume absent, disque plein, erreur de copie signalée), découpage à 10 minutes, et **essai réel FFmpeg + go2rtc** : rien sur le disque avant l'événement, puis de vrais segments H.264 contigus lisibles qui couvrent l'avant et l'après, plus le clip. Pest : validation stricte du planning, détection requise, droits, synchronisation avec fuseau. Essai navigateur : éditeur de planning (saisie, enregistrement, persistance) et, de bout en bout, caméra 2 en « sur événement » (aucune écriture au repos, segments réels dès l'événement, relecture dans le navigateur), puis planning qui démarre et arrête l'enregistrement continu.
+
+### Non vérifié (vraies caméras)
+Consommation mémoire du tampon sur 4 caméras en 2K (tmpfs de `/run/nvr-core`, environ 150 s de flux principal par caméra : à surveiller) ; qualité de l'« avant » avec vos Tapo (le tampon démarre au premier événement possible : juste après un redémarrage du service, l'avant peut être plus court) ; passage de minuit et changement d'heure réels.
+
+### Limites connues
+- Au tout début d'un événement après un redémarrage, ou si le service de caméras a été arrêté, l'« avant » peut être plus court que demandé.
+- Les segments d'un enregistrement sur événement durent 2 s (au lieu d'une minute) : la chronologie les enchaîne sans coupure visible, mais ils sont plus nombreux en base.

@@ -20,8 +20,26 @@ class RecordingAdminController extends Controller
 
     public function camera(Request $request, Camera $camera): JsonResponse
     {
-        $d = $request->validate(['mode' => ['required', 'in:off,continuous'], 'audio' => ['required', 'boolean']]);
-        $camera->forceFill(['record_mode' => $d['mode'], 'record_audio' => $d['audio']])->save();
+        $d = $request->validate([
+            'mode' => ['required', 'in:off,continuous,event,schedule'], 'audio' => ['required', 'boolean'],
+            'schedule' => ['nullable', 'array'], 'schedule.windows' => ['nullable', 'array', 'max:28'],
+            'schedule.windows.*.days' => ['required', 'array', 'min:1', 'max:7'], 'schedule.windows.*.days.*' => ['integer', 'between:1,7'],
+            'schedule.windows.*.from' => ['required', 'regex:/^([01]\d|2[0-3]):[0-5]\d$/'], 'schedule.windows.*.to' => ['required', 'regex:/^(([01]\d|2[0-3]):[0-5]\d|24:00)$/', 'different:schedule.windows.*.from'],
+            'schedule.windows.*.mode' => ['required', 'in:continuous,event'],
+        ]);
+        $windows = array_values($d['schedule']['windows'] ?? ($camera->record_schedule['windows'] ?? []));
+        if ($d['mode'] === 'schedule' && $windows === []) {
+            return response()->json(['message' => 'Ajoutez au moins une plage horaire au planning.'], 422);
+        }
+        $needsDetection = $d['mode'] === 'event' || ($d['mode'] === 'schedule' && collect($windows)->contains(fn ($w) => $w['mode'] === 'event'));
+        if ($needsDetection && ! ($camera->detect['enabled'] ?? false)) {
+            return response()->json(['message' => 'L\'enregistrement sur événement a besoin de la détection de mouvement : activez-la d\'abord pour cette caméra.'], 422);
+        }
+        $fill = ['record_mode' => $d['mode'], 'record_audio' => $d['audio']];
+        if (array_key_exists('schedule', $d) && $d['schedule'] !== null) {
+            $fill['record_schedule'] = ['windows' => array_map(fn ($w) => ['days' => array_values(array_unique(array_map('intval', $w['days']))), 'from' => $w['from'], 'to' => $w['to'], 'mode' => $w['mode']], $windows)];
+        }
+        $camera->forceFill($fill)->save();
         Audit::record('record_mode', $request->user()->id, $request->user()->login, "caméra {$camera->id} : {$d['mode']}".($d['audio'] ? ' + audio' : ''));
         $sync = CameraSync::push($this->core);
 
@@ -37,6 +55,10 @@ class RecordingAdminController extends Controller
             'zones' => ['nullable', 'array', 'max:16'], 'zones.*' => $rect, 'zones.*.*' => ['numeric', 'between:0,1'],
             'masks' => ['nullable', 'array', 'max:16'], 'masks.*' => $rect, 'masks.*.*' => ['numeric', 'between:0,1'],
         ]);
+        $usesEvents = $camera->record_mode === 'event' || ($camera->record_mode === 'schedule' && collect($camera->record_schedule['windows'] ?? [])->contains(fn ($w) => ($w['mode'] ?? '') === 'event'));
+        if (! $d['enabled'] && $usesEvents) {
+            return response()->json(['message' => 'Cette caméra enregistre sur événement : changez d\'abord son mode d\'enregistrement avant de désactiver la détection.'], 422);
+        }
         $camera->forceFill(['detect' => ['enabled' => $d['enabled'], 'sensitivity' => $d['sensitivity'], 'zones' => $d['zones'] ?? [], 'masks' => $d['masks'] ?? []],
             'pre_roll_s' => $d['pre_s'], 'post_roll_s' => $d['post_s']])->save();
         Audit::record('detection_changed', $request->user()->id, $request->user()->login, "caméra {$camera->id} : ".($d['enabled'] ? 'active, sensibilité '.$d['sensitivity'] : 'désactivée'));

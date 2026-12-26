@@ -2,6 +2,7 @@ import json
 import os
 import signal
 import subprocess
+import threading
 import time
 from datetime import timezone
 from pathlib import Path
@@ -174,3 +175,56 @@ def test_dossier_ev_non_inscriptible_erreur_explicite(db, tmp_path, monkeypatch)
     assert wait(lambda: ev.last_error, 10)
     assert "relancez install.sh" in ev.last_error and "Permission denied" in ev.last_error and "ev/cam1" in ev.last_error
     assert db.one("SELECT image_path FROM events WHERE id = ?", (eid,))["image_path"] is None           # l'événement existe quand même
+
+
+def test_mode_sur_evenement_segments_reels_autour_de_l_evenement_seulement(db, tmp_path, motion_stack):
+    """Vrai FFmpeg / go2rtc : rien sur le disque avant l'événement ; ensuite de vrais segments (avant + événement + après), lisibles, contigus, et un clip."""
+    from nvr_core.eventrec import EventRecorder
+    root, ev, motion, rec, ring = build(db, tmp_path, motion_stack, continuous=False)
+    er = EventRecorder(db, str(root), False, ring, lambda cam: "event")
+    ev.recorder, ev.mode_of = er, (lambda cam: "event")
+    stop = threading.Event()
+
+    def loop():
+        while not stop.wait(1):
+            er.step()
+    threading.Thread(target=loop, daemon=True).start()
+    try:
+        time.sleep(3)
+        assert db.one("SELECT COUNT(*) AS n FROM segments")["n"] == 0 and not list((root / "rec").glob("cam1/*")), "du disque est écrit alors qu'il ne se passe rien"
+        assert wait(lambda: db.one("SELECT id FROM events WHERE ended_at IS NOT NULL AND clip_path IS NOT NULL"), 100), "aucun événement complet : " + dump(db, motion, rec, ring)
+        e = db.one("SELECT * FROM events WHERE ended_at IS NOT NULL AND clip_path IS NOT NULL ORDER BY id LIMIT 1")
+        start, end = from_db(e["started_at"]), from_db(e["ended_at"])
+        time.sleep(4)
+        segs = db.query("SELECT start_at, end_at, path FROM segments WHERE camera_id = 1 ORDER BY start_at")
+        assert len(segs) >= 6, len(segs)
+        first, last = from_db(segs[0]["start_at"]), from_db(segs[-1]["end_at"])
+        assert (start - first).total_seconds() >= 3.5 and (last - end).total_seconds() >= 3.5, f"avant/après insuffisants : {first} {start} {end} {last}"
+        ok = [s for s in segs if from_db(s["start_at"]) <= end]
+        assert all(abs((from_db(b["start_at"]) - from_db(a["end_at"])).total_seconds()) < 1.5 for a, b in zip(ok, ok[1:])), "segments non contigus"
+        for s in segs[:3]:
+            dur, codec, width = probe(root / s["path"])
+            assert codec == "h264" and width == 1280 and 0.5 < dur < 4
+        dur, codec, _ = probe(root / e["clip_path"])
+        assert codec == "h264" and (end - start).total_seconds() + 5 + 6 - 5 <= dur <= (end - start).total_seconds() + 5 + 6 + 5, dur
+    finally:
+        stop.set()
+        stop_all(motion, rec, ring)
+
+
+def test_mouvement_ininterrompu_decoupe_en_evenements_de_10_minutes(db, tmp_path):
+    from nvr_core.events import MAX_EVENT_S
+    root = tmp_path / "v"
+    (root / "rec").mkdir(parents=True)
+    ev = EventManager(db, str(root), True, lambda cam: None, None, segment_s=3)      # volume absent (pas de témoin) : aucun fichier, seule la base nous intéresse
+    ev.configure(1, DetectCfg(enabled=True), 5, 15)
+    t = 1_800_000_000.0
+    first = ev.start(1, t, 0.05, None)
+    ev.rollover(1, t + MAX_EVENT_S - 1)
+    assert db.one("SELECT COUNT(*) AS n FROM events")["n"] == 1 and ev.open[1] == first      # pas encore
+    ev.rollover(1, t + MAX_EVENT_S + 1)
+    rows = db.query("SELECT id, started_at, ended_at FROM events ORDER BY id")
+    assert len(rows) == 2 and rows[0]["ended_at"] is not None and rows[1]["ended_at"] is None and ev.open[1] == rows[1]["id"]
+    assert from_db(rows[0]["ended_at"]) == from_db(rows[1]["started_at"])                    # sans trou entre les deux
+    ev.close_all(t + MAX_EVENT_S + 5)
+    assert 1 not in ev.open and 1 not in ev.open_since

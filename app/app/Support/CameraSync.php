@@ -22,7 +22,7 @@ final class CameraSync
                 'stream_main_path' => $c->stream_main_path, 'stream_sub_path' => $c->stream_sub_path,
                 'username' => $cred['u'], 'password' => $cred['p'], 'enabled' => (bool) $c->enabled,
                 'ptz_plan' => PtzPlan::for($c->id),
-                'record' => ['mode' => $c->record_mode, 'audio' => (bool) $c->record_audio, 'pre_s' => (int) $c->pre_roll_s, 'post_s' => (int) $c->post_roll_s, 'schedule' => $c->record_schedule, 'detect' => $c->detect],
+                'record' => ['mode' => $c->record_mode, 'audio' => (bool) $c->record_audio, 'pre_s' => (int) $c->pre_roll_s, 'post_s' => (int) $c->post_roll_s, 'schedule' => $c->record_schedule ? $c->record_schedule + ['tz' => (string) config('nvr.timezone')] : null, 'detect' => $c->detect],
             ];
         }
         try {

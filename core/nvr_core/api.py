@@ -21,6 +21,7 @@ from .recorder import RecorderManager, parse_cfg
 from .detector import MotionManager
 from . import media
 from .events import EventManager
+from .eventrec import EventRecorder
 from .motion import parse_detect
 from .ring import Ring
 from .db import Db
@@ -107,8 +108,13 @@ class Service:
         self.events = EventManager(self.db, cfg.storage_root, cfg.require_mount, self._grab_frame, self.ring, cfg.segment_s) if self.db else None
         self.motion = MotionManager(self.events, cfg.rtsp_port, self.last_ptz) if self.events else None
         self.exporter = media.Exporter(self.db, cfg.storage_root, cfg.require_mount) if self.db else None
+        self.eventrec = None
+        self._modes: dict[int, str] = {}
         if self.rec:
             self.rec.extra_maintenance.append(self.exporter.purge)
+            self.eventrec = EventRecorder(self.db, cfg.storage_root, cfg.require_mount, self.ring, self.rec.effective_mode, can_write=lambda: not self.rec.disk_full)
+            self.events.recorder, self.events.mode_of = self.eventrec, self.rec.effective_mode
+            self.rec.on_tick += [self.eventrec.step, self._schedule_tick]
 
     def ip_allowed(self, ip: str) -> bool:
         try:
@@ -254,9 +260,17 @@ class Service:
             parsed = parse_cfg(rec)
             self.events.configure(cid, cfg, parsed.pre_s, parsed.post_s)
         # Tampon glissant : seulement pour les caméras surveillées qui n'enregistrent PAS en continu (sinon les segments suffisent)
-        ring = {cid for cid, g in cfgs.items() if g.enabled and (self.cams[cid].get("record") or {}).get("mode") != "continuous"}
+        ring = {cid for cid, g in cfgs.items() if g.enabled and self.rec.effective_mode(cid) != "continuous"}
         self.ring.apply(ring)
         self.motion.apply(cfgs)
+
+    def _schedule_tick(self) -> None:
+        """Un planning change le mode actif d'une caméra à heure fixe : le tampon glissant suit (démarré hors enregistrement continu)."""
+        modes = {cid: self.rec.effective_mode(cid) for cid in self.cams}
+        if modes != self._modes:
+            self._modes = modes
+            if self.motion:
+                self._apply_detection()
 
     def timeline_frame(self, body: dict):
         """Image d'un enregistrement à un instant donné (survol de la chronologie, instantané) : renvoie le chemin relatif d'un fichier en cache."""
@@ -290,7 +304,8 @@ class Service:
             if method == "GET" and path == "/health":
                 return self.health()
             if method == "GET" and path == "/rec/status":
-                return 200, ({**self.rec.status(), "detection": self.motion.status(), "events": {**self.events.stats, "last_error": self.events.last_error}} if self.rec else {"error": "enregistrement non configuré (NVR_DB)"})
+                return 200, ({**self.rec.status(), "detection": self.motion.status(), "events": {**self.events.stats, "last_error": self.events.last_error},
+                                  "modes": {cid: self.rec.effective_mode(cid) for cid in self.cams}, "event_recording": {**self.eventrec.stats, "last_error": self.eventrec.last_error}} if self.rec else {"error": "enregistrement non configuré (NVR_DB)"})
             if method == "POST" and path == "/scan":
                 return self.scan_start(body)
             if method == "GET" and path.startswith("/scan/"):

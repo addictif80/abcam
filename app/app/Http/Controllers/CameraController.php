@@ -26,7 +26,7 @@ class CameraController extends Controller
 
     public function index()
     {
-        return view('cameras.index', ['cameras' => Camera::orderBy('id')->get(['id', 'name', 'ip', 'mac', 'model', 'enabled', 'status', 'record_mode', 'record_audio', 'detect', 'pre_roll_s', 'post_roll_s']), 'subnets' => $this->subnets()]);
+        return view('cameras.index', ['cameras' => Camera::orderBy('id')->get(['id', 'name', 'ip', 'mac', 'model', 'enabled', 'status', 'record_mode', 'record_audio', 'record_schedule', 'detect', 'pre_roll_s', 'post_roll_s']), 'subnets' => $this->subnets()]);
     }
 
     public function scanStart(): JsonResponse
