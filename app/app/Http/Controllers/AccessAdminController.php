@@ -7,7 +7,8 @@ use App\Support\Audit;
 use App\Support\Directory\DirectoryRefused;
 use App\Support\Directory\DirectoryUnavailable;
 use App\Support\Directory\LdapConfig;
-use App\Support\Directory\LdapDirectory;
+use App\Support\CoreClient;
+use App\Support\Directory\CoreDirectory;
 use App\Support\Mail\MailSender;
 use App\Support\Mail\MailUnavailable;
 use App\Support\Mail\SmtpConfig;
@@ -22,7 +23,7 @@ class AccessAdminController extends Controller
     {
         return view('admin.access', [
             'ldap' => LdapConfig::forDisplay(), 'smtp' => SmtpConfig::forDisplay(),
-            'twofa' => Settings::get('auth_ldap_2fa', '1') === '1', 'ldapExt' => extension_loaded('ldap'),
+            'twofa' => Settings::get('auth_ldap_2fa', '1') === '1',
         ]);
     }
 
@@ -69,7 +70,7 @@ class AccessAdminController extends Controller
             return response()->json(['ok' => false, 'errors' => $errors], 422);
         }
         try {
-            $steps = (new LdapDirectory(LdapConfig::fromInput($in)))->selfTest();
+            $steps = (new CoreDirectory(app(CoreClient::class), LdapConfig::fromInput($in)))->selfTest();
         } catch (DirectoryUnavailable $e) {
             return response()->json(['ok' => false, 'error' => $e->getMessage()]);
         }
@@ -87,7 +88,7 @@ class AccessAdminController extends Controller
             return response()->json(['ok' => false, 'errors' => $errors], 422);
         }
         try {
-            $id = (new LdapDirectory(LdapConfig::fromInput($in)))->authenticate($d['test_login'], $d['test_password']);
+            $id = (new CoreDirectory(app(CoreClient::class), LdapConfig::fromInput($in)))->authenticate($d['test_login'], $d['test_password']);
         } catch (DirectoryRefused) {
             return response()->json(['ok' => false, 'error' => 'Refusé : mot de passe incorrect, identifiant inconnu, ou la personne n\'est dans aucun des trois groupes.']);
         } catch (DirectoryUnavailable $e) {

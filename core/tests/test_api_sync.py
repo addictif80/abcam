@@ -256,3 +256,15 @@ def test_ptz_status_et_evenement_suspend_la_patrouille(tmp_path):
         assert s.dispatch("POST", "/ptz/1/move", {"pan": 0.2})[0] == 200 and s.last_manual[1] > 0
     finally:
         c.close()
+
+
+def test_api_ldap_configuration_invalide_et_erreurs_mappees(tmp_path):
+    svc = Service(cfg_for(tmp_path))
+    assert svc.dispatch("POST", "/ldap/authenticate", {"login": "a", "password": "b"})[0] == 400              # pas de configuration
+    assert svc.dispatch("POST", "/ldap/test", {"config": {"host": "x"}})[0] == 400
+    ok_cfg = {"host": "127.0.0.1", "port": 1, "security": "ldaps", "verify": False, "base_dn": "dc=t", "bind_dn": "uid=s,dc=t", "bind_password": "x", "user_base": "", "user_filter": "(uid={login})",
+              "group_base": "", "groups": {"admin": "a", "user": "u", "viewer": "v"}, "attr_mail": "mail", "attr_name": "cn"}
+    code, body = svc.dispatch("POST", "/ldap/test", {"config": ok_cfg})
+    assert code == 503 and "impossible" in body["error"]                                                      # port fermé : indisponible, message lisible
+    assert svc.dispatch("POST", "/ldap/authenticate", {"config": ok_cfg, "login": "a", "password": ""})[0] == 401          # mot de passe vide : refusé sans réseau
+    assert svc.dispatch("POST", "/ldap/lookup", {"config": ok_cfg, "login": "*"})[0] == 404                                # identifiant invalide : introuvable

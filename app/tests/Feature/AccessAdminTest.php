@@ -13,7 +13,7 @@ beforeEach(function () {
     $this->super = User::create(['login' => 'secours', 'name' => 'secours', 'source' => 'local', 'role' => 'admin', 'password' => 'un-mot-de-passe-long']);
     $this->user = User::create(['login' => 'u', 'name' => 'u', 'source' => 'local', 'role' => 'user', 'password' => 'un-mot-de-passe-long']);
     $this->ldapAdmin = User::create(['login' => 'ladmin', 'name' => 'ladmin', 'source' => 'ldap', 'role' => 'admin', 'password' => 'x'.bin2hex(random_bytes(10)), 'groups_checked_at' => now()]);
-    $this->as = fn ($u) => test()->actingAs($u)->withSession(['auth.at' => now()->timestamp]);
+    $this->as = fn ($u) => test()->actingAs($u)->withSession(['auth.at' => now()->timestamp, 'auth.fresh_at' => now()->timestamp]);
     $this->ldap = ['enabled' => true, 'host' => '100.64.1.2', 'port' => '636', 'security' => 'ldaps', 'tls_verify' => false, 'base_dn' => 'dc=exemple,dc=local',
         'bind_dn' => 'uid=nvr,cn=users,dc=exemple,dc=local', 'bind_password' => 'secret-service-123'];
     $this->smtp = ['host' => '192.168.1.9', 'port' => '587', 'security' => 'starttls', 'tls_verify' => false, 'username' => 'mailer', 'password' => 'mot-de-passe-smtp-456', 'from' => 'nvr@example.com', 'from_name' => 'NVR'];
@@ -68,12 +68,27 @@ it('LDAP : validation stricte des entrées', function (array $over) {
     [['group_admin' => 'a)(b']], [['group_admin' => 'nvr_users']], [['attr_mail' => 'mail)(x']], [['user_base' => "cn=us\ners"]],
 ]);
 
-it('LDAP : le test de connexion répond clairement quand le serveur est injoignable ; rien n\'est enregistré', function () {
+it('LDAP : les tests passent par nvr-core avec les valeurs saisies (même non enregistrées) ; rien n\'est enregistré', function () {
+    $core = new FakeCore;
+    app()->instance(\App\Support\CoreClient::class, $core);
+    $core->replies['POST /ldap/test'] = [200, ['steps' => ['LDAPS établi', 'compte de service accepté']]];
+    $core->replies['POST /ldap/authenticate'] = [200, ['identity' => ['login' => 'alice', 'dn' => 'uid=alice', 'email' => 'a@b.c', 'name' => 'Alice', 'role' => 'admin', 'groups' => ['nvr_admins']]]];
     ($this->as)($this->super);
-    $r = $this->postJson('/admin/acces/ldap/test', array_merge($this->ldap, ['host' => '127.0.0.1', 'port' => '6399']))->assertOk();
-    expect($r->json('ok'))->toBeFalse()->and($r->json('error'))->toBeString()->and(Settings::has('ldap_host'))->toBeFalse();
-    $this->postJson('/admin/acces/ldap/test-connexion', array_merge($this->ldap, ['host' => '127.0.0.1', 'port' => '6399', 'test_login' => 'alice', 'test_password' => 'x']))->assertOk()->assertJsonPath('ok', false);
+    $r = $this->postJson('/admin/acces/ldap/test', $this->ldap)->assertOk();
+    expect($r->json('ok'))->toBeTrue()->and($r->json('steps'))->toBe(['LDAPS établi', 'compte de service accepté'])->and(Settings::has('ldap_host'))->toBeFalse();
+    $sent = collect($core->calls)->first(fn ($c) => $c[1] === '/ldap/test')[2]['config'];
+    expect($sent['host'])->toBe('100.64.1.2')->and($sent['verify'])->toBeFalse()->and($sent['bind_password'])->toBe('secret-service-123')->and($sent['groups'])->toBe(['admin' => 'nvr_admins', 'user' => 'nvr_users', 'viewer' => 'nvr_viewers'])
+        ->and($sent['user_base'])->toBe('cn=users,dc=exemple,dc=local');
+    $t = $this->postJson('/admin/acces/ldap/test-connexion', array_merge($this->ldap, ['test_login' => 'alice', 'test_password' => 'x']))->assertOk();
+    expect($t->json('role'))->toBe('admin')->and($t->json('groups'))->toBe(['nvr_admins']);
     $this->postJson('/admin/acces/ldap/test-connexion', array_merge($this->ldap, ['test_login' => 'alice']))->assertStatus(422);
+    expect(json_encode(DB::table('audit_log')->get()))->not->toContain('secret-service');
+    $core->replies['POST /ldap/test'] = [503, ['error' => 'Connexion LDAPS impossible : certificat']];
+    expect($this->postJson('/admin/acces/ldap/test', $this->ldap)->json())->toBe(['ok' => false, 'error' => 'Connexion LDAPS impossible : certificat']);
+    $core->replies['POST /ldap/authenticate'] = [401, ['error' => 'refused']];
+    expect($this->postJson('/admin/acces/ldap/test-connexion', array_merge($this->ldap, ['test_login' => 'alice', 'test_password' => 'x']))->json('ok'))->toBeFalse();
+    $core->down = true;
+    expect($this->postJson('/admin/acces/ldap/test', $this->ldap)->json('error'))->toContain('nvr-core');
 });
 
 it('SMTP : enregistre (mot de passe chiffré), valide, refuse le non chiffré et le certificat ignoré hors réseau privé', function () {
@@ -131,4 +146,14 @@ it('« Mon compte » : liste les appareils, retire le sien, jamais celui d\'un a
     $this->postJson("/compte/appareils/$mine/retirer")->assertNotFound();
     $this->postJson('/compte/appareils/autres/retirer')->assertOk();
     $this->post('/compte/codes')->assertNotFound();                                              // codes de récupération : comptes de l'annuaire seulement
+});
+
+
+it('réglages sensibles : exigent une vraie connexion récente (pas une session rétablie par cookie)', function () {
+    $stale = fn () => test()->actingAs($this->super)->withSession(['auth.at' => now()->timestamp]);          // pas de auth.fresh_at
+    $stale()->get('/admin/acces')->assertForbidden()->assertSee('Reconnexion nécessaire');
+    $stale()->postJson('/admin/acces/ldap', $this->ldap)->assertForbidden()->assertJsonPath('message', fn ($m) => str_contains($m, 'Reconnectez-vous'));
+    expect(Settings::has('ldap_host'))->toBeFalse();
+    test()->actingAs($this->super)->withSession(['auth.at' => now()->timestamp, 'auth.fresh_at' => now()->subMinutes(31)->timestamp])->get('/admin/acces')->assertForbidden();
+    test()->actingAs($this->super)->withSession(['auth.at' => now()->timestamp, 'auth.fresh_at' => now()->subMinutes(29)->timestamp])->get('/admin/acces')->assertOk();
 });

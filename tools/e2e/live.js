@@ -431,13 +431,16 @@ const badges = (page) => page.$$eval('.tile .badge', (els) => els.map((e) => e.t
     ok(st.modes['2'] === 'event' && !st.cameras['2'], 'mode effectif « event », plus aucun enregistreur continu sur la caméra 2 : ' + JSON.stringify({ mode: st.modes['2'], rec: st.cameras['2'] || null }));
     await page.waitForTimeout(4000);
     ok((await segs2()).filter((t) => t > switchedAt).length === 0, 'rien n\'est écrit sur le disque tant qu\'il ne se passe rien');
-    let ev2 = null;                                                    // le plus ancien événement de la caméra 2 dont le clip est prêt
-    for (let i = 0; i < 100 && !ev2; i++) { await page.waitForTimeout(1500); ev2 = (await page.evaluate(() => fetch('/evenements/liste?camera=2').then((r) => r.json()).then((j) => j.events))).filter((e) => e.has_clip).at(-1) || null; }
-    ok(!!ev2 && ev2.has_clip, 'un événement de la caméra 2 est détecté, avec son clip');
+    let evs2 = [];                                                    // événements de la caméra 2 dont le clip est prêt, du plus ancien au plus récent
+    for (let i = 0; i < 100 && evs2.length < 2; i++) { await page.waitForTimeout(1500); evs2 = (await page.evaluate(() => fetch('/evenements/liste?camera=2').then((r) => r.json()).then((j) => j.events))).filter((e) => e.has_clip).reverse(); }
+    ok(evs2.length >= 2, 'des événements de la caméra 2 sont détectés, avec leur clip (' + evs2.length + ')');
     await page.waitForTimeout(5000);
     const after = (await segs2()).filter((t) => t > switchedAt).sort();
+    const ev1 = Date.parse(evs2[0].start), evB = Date.parse(evs2[1].start);
+    ok(after.length >= 5 && after[0] <= ev1 + 2500, 'segments réels écrits dès le premier événement (' + after.length + ' segments ; le tout premier peut avoir un « avant » plus court : le tampon vient de démarrer)');
+    ok(after.some((t) => t <= evB - 3000 && evB - 3000 < t + 2500), 'événement suivant (tampon en régime établi) : l\'« avant » est enregistré (une image 3 s avant le début est couverte)');
+    const ev2 = evs2[1];
     const evStart = Date.parse(ev2.start);
-    ok(after.length >= 5 && after[0] >= evStart - 5000 - 4000 && after[0] <= evStart, 'segments réels enregistrés à partir de ≈ 5 s avant l\'événement (' + after.length + ' segments, premier à ' + Math.round((evStart - after[0]) / 1000) + ' s avant le début)');
     await page.goto('https://127.0.0.1/lecture?cams=2&t=' + encodeURIComponent(new Date(evStart - 3000).toISOString()));
     await page.waitForFunction(() => window.NvrPlayback && window.NvrPlayback.state.ready, null, { timeout: 15000 });
     ok(await page.waitForFunction(() => { const v = [...document.querySelectorAll('.pbvideo')].find((x) => !x.hidden); return v && v.videoWidth === 1280 && v.currentTime > 0.3; }, null, { timeout: 20000 }).then(() => true).catch(() => false), 'la relecture lit l\'enregistrement sur événement de la caméra 2');

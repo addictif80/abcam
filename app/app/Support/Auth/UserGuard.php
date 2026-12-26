@@ -14,7 +14,6 @@ use App\Support\Directory\DirectoryUnavailable;
  */
 final class UserGuard
 {
-    public const RECHECK = 120;
     public const GRACE = 900;
 
     public static function valid(User $u): bool
@@ -26,7 +25,7 @@ final class UserGuard
             return true;
         }
         $last = $u->groups_checked_at ? strtotime((string) $u->groups_checked_at) : 0;
-        if (now()->timestamp - $last < self::RECHECK) {
+        if (now()->timestamp - $last < (int) config('nvr.ldap_recheck')) {
             return true;
         }
         $dir = app(Directory::class);

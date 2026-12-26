@@ -28,7 +28,8 @@
       head.append(dis, dev);
     }
     c.appendChild(head);
-    if (u.role === 'admin') { c.appendChild(el('p', { className: 'muted', textContent: 'Administrateur : voit et pilote toutes les caméras.' })); return c; }
+    if (u.me) { c.appendChild(el('p', { className: 'muted', textContent: 'C\'est votre compte.' })); return c; }
+    if (u.role === 'admin') { c.appendChild(el('p', { className: 'muted', textContent: 'Administrateur : voit et pilote toutes les caméras.' + (u.editable ? '' : ' Réservé au super-administrateur.') })); return c; }
     if (!u.editable) { c.appendChild(el('p', { className: 'muted', textContent: u.me ? 'C\'est votre compte.' : 'Réservé au super-administrateur.' })); return c; }
     const det = el('details'); det.appendChild(el('summary', { textContent: 'Droits par caméra (' + u.rights.length + '/' + cameras.length + ')' }));
     if (!cameras.length) det.appendChild(el('p', { className: 'muted', textContent: 'Aucune caméra.' }));

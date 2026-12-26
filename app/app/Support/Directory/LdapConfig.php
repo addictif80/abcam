@@ -47,6 +47,14 @@ final class LdapConfig
         return self::load()->v + ['bind_password_set' => Settings::has('ldap_bind_password') ? '1' : '0'];
     }
 
+    /** Configuration envoyée à nvr-core (socket Unix local) : contient le mot de passe du compte de service, jamais journalisée. */
+    public function forCore(): array
+    {
+        return ['host' => $this->v['host'], 'port' => (int) $this->v['port'], 'security' => $this->v['security'], 'verify' => $this->verify(), 'base_dn' => $this->v['base_dn'],
+            'bind_dn' => $this->v['bind_dn'], 'bind_password' => $this->bindPassword, 'user_base' => $this->userBase(), 'user_filter' => $this->v['user_filter'], 'group_base' => $this->groupBase(),
+            'groups' => $this->groupNames(), 'attr_mail' => $this->v['attr_mail'], 'attr_name' => $this->v['attr_name']];
+    }
+
     public function get(string $k): string
     {
         return $this->v[$k];

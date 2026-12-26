@@ -16,7 +16,7 @@ echo '{"scan_subnets": ["192.168.77.0/24"]}' > "$W/runtime.json"
 
 # Application (SQLite, sessions fichiers)
 cd "$R/app"
-export DB_CONNECTION=sqlite DB_DATABASE="$W/db.sqlite" SESSION_DRIVER=file CACHE_STORE=file APP_ENV=local NVR_KEY_DIR="$W/keys" NVR_CORE_SOCKET="$W/core.sock"
+export NVR_LDAP_RECHECK=${NVR_LDAP_RECHECK:-120} DB_CONNECTION=sqlite DB_DATABASE="$W/db.sqlite" SESSION_DRIVER=file CACHE_STORE=file APP_ENV=local NVR_KEY_DIR="$W/keys" NVR_CORE_SOCKET="$W/core.sock"
 touch "$W/db.sqlite"; php artisan migrate --force -q
 php -r 'require "vendor/autoload.php"; $app=require "bootstrap/app.php"; $app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();
 App\Support\Crypto::fromConfig()->ensureKey(); App\Support\Settings::set("setup_done","1"); App\Support\Settings::set("domain","localhost");
@@ -58,10 +58,15 @@ EOC
 "$FPM_BIN" -R -y "$W/fpm.conf"
 openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=localhost -keyout "$W/tls/k" -out "$W/tls/c" 2>/dev/null
 echo "set_real_ip_from 127.0.0.1;" > "$W/proxies.conf"; cp /etc/nginx/fastcgi_params "$W/"
-sed -e "s#/etc/nvr/tls/internal.crt#$W/tls/c#; s#/etc/nvr/tls/internal.key#$W/tls/k#; s#/etc/nginx/nvr-trusted-proxies.conf#$W/proxies.conf#g; s#/mnt/nvr/rec/#$W/vol/rec/#; s#/mnt/nvr/ev/#$W/vol/ev/#; s#/opt/nvr/app/public#$R/app/public#; s#unix:/run/nvr/go2rtc.sock#unix:$W/g.sock#; s#include fastcgi_params;#include $W/fastcgi_params;#; /listen \[::\]/d; /http2 on/d" "$R/deploy/nginx/nvr.conf" > "$W/site.conf"
+sed -e "s#/etc/nvr/tls/internal.crt#$W/tls/c#; s#/etc/nvr/tls/internal.key#$W/tls/k#; s#/etc/nginx/nvr-trusted-proxies.conf#$W/proxies.conf#g; s#rate=10r/m#rate=10r/s#; s#/mnt/nvr/rec/#$W/vol/rec/#; s#/mnt/nvr/ev/#$W/vol/ev/#; s#/opt/nvr/app/public#$R/app/public#; s#unix:/run/nvr/go2rtc.sock#unix:$W/g.sock#; s#include fastcgi_params;#include $W/fastcgi_params;#; /listen \[::\]/d; /http2 on/d" "$R/deploy/nginx/nvr.conf" > "$W/site.conf"
 cat > "$W/nginx.conf" <<EOC
 user root; pid $W/n.pid; error_log $W/err.log; events{}
 http { include /etc/nginx/mime.types; access_log off; client_body_temp_path $W/t1; proxy_temp_path $W/t2; fastcgi_temp_path $W/t3; uwsgi_temp_path $W/t4; scgi_temp_path $W/t5; include $W/site.conf; }
 EOC
 nginx -c "$W/nginx.conf"; sleep 1
+if [ "${E2E_AUTH:-0}" = "1" ]; then   # annuaire LDAP réel + SMTP réel de test (voir tools/ldap, tools/smtp)
+  "$R/tools/ldap/slapd.sh" start "$W/ldap" >/dev/null
+  (setsid "$NVR_PY" "$R/tools/smtp/fake_smtp.py" --dir "$W/smtp" >"$W/smtp.log" 2>&1 &)
+  for _ in $(seq 50); do [ -f "$W/smtp/ready" ] && break; sleep 0.2; done
+fi
 cd "$R/tools/e2e"; node "${E2E_SCRIPT:-live.js}"

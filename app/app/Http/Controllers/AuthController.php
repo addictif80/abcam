@@ -238,6 +238,7 @@ class AuthController extends Controller
         Auth::login($user);
         $request->session()->regenerate();
         $request->session()->put('auth.at', now()->timestamp);
+        $request->session()->put('auth.fresh_at', now()->timestamp);          // vraie connexion (pas une session rétablie par cookie)
         Devices::grant($user, $request, $remember, $trust);
         Audit::record('login_ok', $user->id, $user->login, trim(($how ? $how.'; ' : '').($remember ? 'connexion persistante; ' : '').($trust ? 'appareil de confiance' : ''), '; '));
 

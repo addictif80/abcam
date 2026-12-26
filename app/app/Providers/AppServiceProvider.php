@@ -12,7 +12,7 @@ class AppServiceProvider extends ServiceProvider
     public function register(): void
     {
         $this->app->singleton(\App\Support\CoreClient::class, fn () => \App\Support\CoreClient::fromConfig());
-        $this->app->bind(\App\Support\Directory\Directory::class, fn () => new \App\Support\Directory\LdapDirectory);
+        $this->app->bind(\App\Support\Directory\Directory::class, fn ($app) => new \App\Support\Directory\CoreDirectory($app->make(\App\Support\CoreClient::class)));
         $this->app->bind(\App\Support\Mail\MailSender::class, fn () => new \App\Support\Mail\MailSender);
     }
 

@@ -19,6 +19,8 @@ return [
     'retention_days' => (int) env('NVR_RETENTION_DAYS', 7),
 
     // Fuseau des plages horaires (patrouilles, plannings) : heure LOCALE ; tout le reste est stocké en UTC.
+    // Relecture des groupes LDAP d'une session (secondes) : l'accès retiré dans l'annuaire coupe la session au plus tard à la requête suivante.
+    'ldap_recheck' => max(5, min(300, (int) env('NVR_LDAP_RECHECK', 120))),
     'timezone' => env('NVR_TIMEZONE', 'Europe/Paris'),
 
     // Socket du service nvr-core (Python).

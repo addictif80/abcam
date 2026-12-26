@@ -9,7 +9,6 @@
 @section('content')
 <h1>Annuaire LDAP</h1>
 <div class="card">
-    @unless($ldapExt)<p class="err">L'extension PHP « ldap » n'est pas installée sur ce serveur : relancez <code>install.sh</code>.</p>@endunless
     <label style="display:flex;gap:.5rem;align-items:center;font-weight:400"><input id="l_enabled" type="checkbox" style="width:auto" @checked($ldap['enabled'] === '1')> Autoriser la connexion avec les comptes de l'annuaire</label>
     <p class="muted" style="margin:.3rem 0">Le compte <b>local</b> de secours reste toujours utilisable, même si l'annuaire est en panne. Rien n'est jamais écrit dans l'annuaire.</p>
     <div class="row">

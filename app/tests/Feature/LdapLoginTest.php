@@ -337,5 +337,17 @@ it('un administrateur de l\'annuaire n\'est PAS super-administrateur : pas de r�
     $this->post('/deconnexion');
     $this->flushSession();
     $local = User::create(['login' => 'secours', 'name' => 'secours', 'source' => 'local', 'role' => 'admin', 'password' => 'un-mot-de-passe-long']);
-    $this->actingAs($local)->withSession(['auth.at' => now()->timestamp])->get('/admin/acces')->assertOk();
+    $this->actingAs($local)->withSession(['auth.at' => now()->timestamp, 'auth.fresh_at' => now()->timestamp])->get('/admin/acces')->assertOk();
+});
+
+
+it('un vrai connexion du compte local ouvre l\'accès aux réglages ; une session rétablie par cookie non', function () {
+    $local = User::create(['login' => 'secours', 'name' => 'secours', 'source' => 'local', 'role' => 'admin', 'password' => 'un-mot-de-passe-long']);
+    $local->setTotpSecret($secret = \App\Support\Totp::generateSecret());
+    ($this->pw)('secours', 'un-mot-de-passe-long', true);
+    $c = ($this->deviceCookie)($this->post('/connexion/code', ['code' => \App\Support\Totp::code($secret)]));
+    $this->get('/admin/acces')->assertOk();                                                     // connexion complète à l'instant
+    $this->flushSession();
+    $this->withCookie(Devices::COOKIE, $c)->get('/')->assertOk();                                // session rétablie par cookie
+    $this->get('/admin/acces')->assertForbidden()->assertSee('Reconnexion nécessaire');
 });

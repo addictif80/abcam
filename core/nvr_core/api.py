@@ -19,7 +19,7 @@ from .onvif import OnvifClient, OnvifError
 from .patrol import PatrolRunner, parse_plan
 from .recorder import RecorderManager, parse_cfg
 from .detector import MotionManager
-from . import media
+from . import ldapdir, media
 from .events import EventManager
 from .eventrec import EventRecorder
 from .motion import parse_detect
@@ -272,6 +272,24 @@ class Service:
             if self.motion:
                 self._apply_detection()
 
+    def ldap(self, path: str, body: dict):
+        """Annuaire LDAP (lecture seule) pour le panel : le mot de passe d'une personne ne fait que transiter ici, jamais journalisé ni conservé."""
+        try:
+            cfg = ldapdir.Cfg.parse(body.get("config"))
+        except ValueError:
+            return 400, {"error": "configuration LDAP invalide"}
+        try:
+            if path == "/ldap/authenticate":
+                return 200, {"identity": ldapdir.authenticate(cfg, str(body.get("login", "")), str(body.get("password", "")))}
+            if path == "/ldap/lookup":
+                ident = ldapdir.lookup(cfg, str(body.get("login", "")))
+                return (200, {"identity": ident}) if ident else (404, {"error": "introuvable"})
+            return 200, {"steps": ldapdir.self_test(cfg)}
+        except ldapdir.Refused:
+            return 401, {"error": "refused"}
+        except ldapdir.Unavailable as e:
+            return 503, {"error": str(e)}
+
     def timeline_frame(self, body: dict):
         """Image d'un enregistrement à un instant donné (survol de la chronologie, instantané) : renvoie le chemin relatif d'un fichier en cache."""
         if not self.db:
@@ -316,6 +334,8 @@ class Service:
                 return self.snapshot(body)
             if method == "POST" and path == "/sync":
                 return self.sync(body)
+            if method == "POST" and path in ("/ldap/authenticate", "/ldap/lookup", "/ldap/test"):
+                return self.ldap(path, body)
             if method == "POST" and path == "/frame":
                 return self.timeline_frame(body)
             m = re.match(r"^/export/(\d{1,9})$", path)
