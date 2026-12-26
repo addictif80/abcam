@@ -131,7 +131,7 @@
     ptzNote(r.data.error ? 'PTZ indisponible : ' + r.data.error : '');
     ptzInfo = r.data; const c = r.data.caps;
     $('pad').hidden = !c.pan_tilt; $('zoombtns').hidden = !c.zoom; $('presetbox').hidden = !c.presets;
-    $('ptz').hidden = !(c.pan_tilt || c.zoom || c.presets || r.data.error); renderPresets(); loadPatrols();
+    $('ptz').hidden = !(c.pan_tilt || c.zoom || c.presets || r.data.error); $('ptztoggle').hidden = $('ptz').hidden; renderPresets(); loadPatrols();
   }
   function renderPresets() {
     const box = $('plist'); box.replaceChildren(); if (!ptzInfo) return;
@@ -235,10 +235,13 @@
     const v = $('fullvideo'); const st = $('fullstate'); badge(st, 'connecting');
     fullPlayer = new window.NvrPlayer.LivePlayer(v, id, 'main', (s, d) => badge(st, s, d)); fullPlayer.start();
     if ($('full').requestFullscreen) $('full').requestFullscreen().catch(() => {});
+    // Téléphone en paysage : l'image d'abord, commandes repliées (bouton « Commandes » pour les afficher)
+    if (window.matchMedia('(orientation: landscape) and (max-height: 520px)').matches) $('ptz').classList.add('collapsed');
     loadPtz(id);
   }
+  $('ptztoggle').addEventListener('click', () => { $('ptz').classList.toggle('collapsed'); ptzEnd(); });
   function closeFull() {
-    ptzEnd(); ptzCam = null; $('ptz').hidden = true;
+    ptzEnd(); ptzCam = null; $('ptz').hidden = true; $('ptztoggle').hidden = true; $('ptz').classList.remove('collapsed');
     if (fullPlayer) { fullPlayer.stop(); fullPlayer = null; }
     $('full').hidden = true;
     if (document.fullscreenElement) document.exitFullscreen().catch(() => {});

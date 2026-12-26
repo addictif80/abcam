@@ -52,7 +52,7 @@
                 </details>
             </div>
         </div>
-        <div class="fullbar"><span id="fulltitle"></span><span id="fullstate" class="badge"></span><button id="fullclose" class="sec sm" type="button">Fermer</button></div>
+        <div class="fullbar"><span id="fulltitle"></span><span id="fullstate" class="badge"></span><button id="ptztoggle" class="sec sm" type="button" hidden>Commandes</button><button id="fullclose" class="sec sm" type="button">Fermer</button></div>
     </div>
     @endif
 </div>

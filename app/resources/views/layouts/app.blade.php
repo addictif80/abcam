@@ -73,6 +73,14 @@
         .evimg img{max-width:100%;max-height:calc(100dvh - 9rem);display:block}
         .evbox{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
         #evclip{max-width:100%;max-height:calc(100dvh - 9rem)}
+        .ptz.collapsed{display:none}
+        /* Téléphone (portrait ou écran étroit) : l'image en haut, les commandes EN DESSOUS dans une zone qui défile — jamais par-dessus l'image. */
+        @media (max-width:700px), (orientation:portrait){
+            .ptz{position:static;max-height:46dvh;overflow-y:auto;overscroll-behavior:contain;background:#000;border-top:1px solid var(--line);padding:.5rem;justify-content:center}
+            .full video{min-height:30dvh}
+            .pad{width:8.5rem;height:8.5rem}
+            .presetbox{flex:1 1 100%;max-width:none}
+        }
         nav.tabs{position:fixed;bottom:0;left:0;right:0;display:flex;background:var(--card);border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom)}
         nav.tabs a{flex:1;text-align:center;padding:.8rem 0;color:var(--mut);text-decoration:none}
         nav.tabs a.on{color:var(--txt);font-weight:600}
