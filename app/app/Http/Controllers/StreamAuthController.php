@@ -23,6 +23,9 @@ class StreamAuthController extends Controller
         if (now()->timestamp - (int) $request->session()->get('auth.at', 0) > 43200) {
             return response('', 401);
         }
+        if (! \App\Support\Auth\UserGuard::valid($user)) {          // accès retiré dans l'annuaire : plus de flux
+            return response('', 401);
+        }
         if (! preg_match('/^cam(\d{1,6})_(main|sub)$/', (string) $request->header('X-Stream-Src'), $m)) {
             return response('', 403);
         }

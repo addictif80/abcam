@@ -28,6 +28,12 @@ class User extends Authenticatable
         return $this->role === 'admin';
     }
 
+    /** Super-administrateur : compte LOCAL de rôle admin. Seul lui règle LDAP et SMTP : un administrateur issu de l'annuaire ne peut pas modifier l'annuaire qui l'authentifie. */
+    public function isSuperAdmin(): bool
+    {
+        return $this->source === 'local' && $this->role === 'admin';
+    }
+
     public function isDisabled(): bool
     {
         return $this->disabled_at !== null;

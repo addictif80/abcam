@@ -27,7 +27,29 @@ Route::middleware([EnsureInstalled::class])->group(function () {
     Route::get('/connexion/code', [AuthController::class, 'showCode']);
     Route::post('/connexion/code', [AuthController::class, 'verifyCode'])->middleware('throttle:30,1,login-code:');
 
+    Route::post('/connexion/renvoyer', [AuthController::class, 'resend'])->middleware('throttle:10,1,login-resend:');
+
     Route::middleware([RequireAuth::class])->group(function () {
+        Route::get('/compte', [\App\Http\Controllers\AccountController::class, 'show']);
+        Route::post('/compte/codes', [\App\Http\Controllers\AccountController::class, 'regenerateCodes'])->middleware('throttle:5,1,account-codes:');
+        Route::post('/compte/appareils/autres/retirer', [\App\Http\Controllers\AccountController::class, 'revokeOthers'])->middleware('throttle:10,1,account-dev-all:');
+        Route::post('/compte/appareils/{device}/retirer', [\App\Http\Controllers\AccountController::class, 'revokeDevice'])->whereNumber('device')->middleware('throttle:30,1,account-dev:');
+        Route::middleware('role:admin')->prefix('utilisateurs')->controller(\App\Http\Controllers\UserAdminController::class)->group(function () {
+            Route::get('/', 'page');
+            Route::post('/defaut', 'saveDefault')->middleware('throttle:20,1,usr-default:');
+            Route::post('/{user}/droits', 'saveRights')->whereNumber('user')->middleware('throttle:60,1,usr-rights:');
+            Route::post('/{user}/etat', 'setState')->whereNumber('user')->middleware('throttle:30,1,usr-state:');
+            Route::post('/{user}/appareils/retirer', 'revokeDevices')->whereNumber('user')->middleware('throttle:30,1,usr-devices:');
+        });
+        Route::middleware('super')->prefix('admin/acces')->controller(\App\Http\Controllers\AccessAdminController::class)->group(function () {
+            Route::get('/', 'page');
+            Route::post('/ldap', 'saveLdap')->middleware('throttle:20,1,adm-ldap-save:');
+            Route::post('/ldap/test', 'testLdap')->middleware('throttle:10,1,adm-ldap-test:');
+            Route::post('/ldap/test-connexion', 'testLdapLogin')->middleware('throttle:10,1,adm-ldap-login:');
+            Route::post('/smtp', 'saveSmtp')->middleware('throttle:20,1,adm-smtp-save:');
+            Route::post('/smtp/test', 'testSmtp')->middleware('throttle:5,1,adm-smtp-test:');
+            Route::post('/politique', 'savePolicy')->middleware('throttle:20,1,adm-policy:');
+        });
         Route::get('/', [\App\Http\Controllers\LiveController::class, 'index']);
         Route::get('/live/layouts', [\App\Http\Controllers\LiveController::class, 'layouts']);
         Route::post('/live/layouts', [\App\Http\Controllers\LiveController::class, 'save'])->middleware('throttle:30,1,layout-save:');

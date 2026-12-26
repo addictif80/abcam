@@ -1,6 +1,7 @@
 <?php
 
 require_once __DIR__.'/FakeCore.php';
+require_once __DIR__.'/FakeAuth.php';
 
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;

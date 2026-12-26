@@ -8,7 +8,7 @@ final class Net
     private const PRIVATE = ['10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16'];
 
     /** Plages acceptées pour désactiver la vérification TLS LDAP : privées + Tailscale. */
-    private const TRUSTED_LINK = ['10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', '100.64.0.0/10'];
+    private const TRUSTED_LINK = ['10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', '100.64.0.0/10', '127.0.0.0/8'];
 
     public static function validCidr(string $cidr): bool
     {
@@ -58,5 +58,47 @@ final class Net
         }
 
         return false;
+    }
+
+    /**
+     * Un hôte (IP littérale ou nom) est « lien de confiance » si TOUTES ses adresses sont privées, Tailscale (100.64.0.0/10, fd7a:115c:a1e0::/48), loopback ou ULA.
+     * Sert de garde-fou : on n'accepte de désactiver la vérification TLS (LDAP, SMTP) que pour un serveur joint par un réseau privé, jamais par Internet.
+     * Un nom qui ne se résout pas, ou qui pointe aussi vers une adresse publique, est refusé.
+     */
+    public static function hostIsTrustedLink(string $host): bool
+    {
+        $host = trim($host, '[]');
+        if ($host === '' || strlen($host) > 253) {
+            return false;
+        }
+        if (filter_var($host, FILTER_VALIDATE_IP) !== false) {
+            return self::addrTrusted($host);
+        }
+        if (! preg_match('/^[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$/', $host)) {
+            return false;
+        }
+        $addrs = [];
+        foreach (@dns_get_record($host, DNS_A | DNS_AAAA) ?: [] as $r) {
+            $addrs[] = $r['ip'] ?? $r['ipv6'] ?? null;
+        }
+        if ($addrs === [] && strcasecmp($host, 'localhost') === 0) {
+            $addrs = ['127.0.0.1'];
+        }
+        $addrs = array_filter($addrs);
+
+        return $addrs !== [] && ! array_filter($addrs, fn ($a) => ! self::addrTrusted($a));
+    }
+
+    private static function addrTrusted(string $ip): bool
+    {
+        if (filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) !== false) {
+            return self::isTrustedLinkHost($ip);
+        }
+        $bin = @inet_pton($ip);
+        if ($bin === false || strlen($bin) !== 16) {
+            return false;
+        }
+
+        return $bin === inet_pton('::1') || (ord($bin[0]) & 0xFE) === 0xFC;      // loopback ou ULA fc00::/7 (dont Tailscale fd7a:115c:a1e0::/48)
     }
 }

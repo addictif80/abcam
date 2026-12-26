@@ -8,6 +8,7 @@
         <input id="login" name="login" value="{{ old('login') }}" autocomplete="username" autocapitalize="none" required autofocus>
         <label for="password">Mot de passe</label>
         <input id="password" name="password" type="password" autocomplete="current-password" required>
+        <label style="display:flex;gap:.5rem;align-items:center;font-weight:400;margin-top:.6rem"><input id="remember" name="remember" type="checkbox" value="1" style="width:auto"> Rester connecté sur cet appareil (90 jours)</label>
         @error('login')<p class="err">{{ $message }}</p>@enderror
         <button>Continuer</button>
     </form>
