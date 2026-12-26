@@ -40,5 +40,5 @@
 </div>
 @endsection
 @push('scripts')
-<script src="/js/events.js" defer></script>
+<script src="{{ \App\Support\Assets::js('events.js') }}" defer></script>
 @endpush

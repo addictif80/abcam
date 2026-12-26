@@ -1,0 +1,35 @@
+// Écran Caméras : cocher réellement les cases (détection, enregistrement) et vérifier la persistance après rechargement.
+const { chromium } = require('playwright');
+const { execFileSync } = require('child_process');
+const W = process.env.W;
+const totp = (login) => execFileSync('php', ['-r', 'require "/home/user/abcam/app/vendor/autoload.php"; echo App\\Support\\Totp::code(trim(file_get_contents($argv[1])));', `${W}/sec_${login}`]).toString();
+let failed = 0;
+const ok = (c, m) => { console.log((c ? 'OK   ' : 'ÉCHEC') + ' ' + m); if (!c) failed++; };
+(async () => {
+  const b = await chromium.launch({ args: ['--ignore-certificate-errors'] });
+  const ctx = await b.newContext({ ignoreHTTPSErrors: true, viewport: { width: 420, height: 900 } });
+  const p = await ctx.newPage(); const errs = [], reqs = [];
+  p.on('pageerror', (e) => errs.push(String(e))); p.on('console', (m) => { if (m.type() === 'error') errs.push(m.text()); });
+  p.on('response', (r) => { if (r.request().method() === 'POST') reqs.push(r.status() + ' ' + r.url().replace('https://127.0.0.1', '')); });
+  await p.goto('https://127.0.0.1/connexion'); await p.fill('#login', 'adm'); await p.fill('#password', 'un-mot-de-passe-long'); await p.click('button'); await p.waitForURL('**/connexion/code');
+  await p.fill('#code', totp('adm')); await p.click('button'); await p.waitForURL('https://127.0.0.1/');
+  await p.goto('https://127.0.0.1/cameras');
+  const box = p.locator('.js-detbox').first();
+  ok(!(await box.locator('.js-det-on').isChecked()), 'départ : détection décochée');
+  await box.locator('.js-det-on').check();
+  await p.waitForTimeout(1500);
+  console.log('   POST :', JSON.stringify(reqs), '| message :', JSON.stringify(await box.locator('.js-detmsg').textContent()), '| erreurs JS :', JSON.stringify(errs));
+  ok(reqs.some((r) => r.startsWith('200 /cameras/1/detection')), 'la case envoie la requête et le serveur répond 200');
+  await p.reload();
+  ok(await p.locator('.js-detbox').first().locator('.js-det-on').isChecked(), 'après rechargement : détection toujours cochée');
+  await p.locator('.js-detbox').first().locator('.js-det-sens').fill('8'); await p.locator('.js-detbox').first().locator('.js-det-sens').dispatchEvent('change'); await p.waitForTimeout(1200);
+  await p.reload();
+  ok(await p.locator('.js-detbox').first().locator('.js-det-sens').inputValue() === '8', 'sensibilité 8 conservée après rechargement');
+  await p.locator('.js-rec').first().selectOption('continuous'); await p.waitForTimeout(1200); await p.reload();
+  ok(await p.locator('.js-rec').first().inputValue() === 'continuous', 'mode d\'enregistrement conservé après rechargement');
+  const h = await p.evaluate(() => fetch(document.querySelector('script[src*="cameras.js"]').src).then((r) => ({ s: r.status, cc: r.headers.get('cache-control'), hsts: r.headers.get('strict-transport-security'), csp: !!r.headers.get('content-security-policy'), ct: r.headers.get('content-type'), etag: !!r.headers.get('etag') })));
+  ok(h.s === 200 && /no-cache|max-age=0|no-store/.test(h.cc || '') && h.hsts && h.csp && /javascript/.test(h.ct) && h.etag, 'script revalidé à chaque fois, sans perdre HSTS/CSP : ' + JSON.stringify(h));
+  ok(await p.evaluate(() => document.querySelector('script[src*="cameras.js"]').getAttribute('src').includes('?v=')), 'adresse du script versionnée');
+  ok(errs.length === 0, 'aucune erreur JavaScript' + (errs.length ? ' : ' + errs.join(' | ') : ''));
+  await b.close(); console.log(failed ? `${failed} échec(s)` : 'Tout est vert'); process.exit(failed ? 1 : 0);
+})().catch((e) => { console.error(e); process.exit(2); });

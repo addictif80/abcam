@@ -98,3 +98,14 @@ it('tous les éléments que live.js manipule existent dans la page (une absence 
     $missing = array_values(array_filter(array_unique($m[1]), fn ($id) => ! str_contains($html, 'id="'.$id.'"')));
     expect($missing)->toBe([]);
 });
+
+it('tous les scripts sont référencés avec leur date de modification (pas de script périmé en cache après une mise à jour)', function () {
+    ($this->as)($this->admin);
+    foreach (['/' => ['player.js', 'live.js'], '/cameras' => ['cameras.js'], '/lecture' => ['playback.js'], '/evenements' => ['events.js']] as $url => $files) {
+        $html = $this->get($url)->assertOk()->getContent();
+        foreach ($files as $f) {
+            expect($html)->toMatch('#src="/js/'.preg_quote($f, '#').'\?v=\d{5,}"#');
+        }
+    }
+    expect(\App\Support\Assets::js('../../../etc/passwd'))->toStartWith('/js/passwd?v=');   // jamais de chemin sortant
+});

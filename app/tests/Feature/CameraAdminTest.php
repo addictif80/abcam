@@ -118,6 +118,6 @@ it('la page ne contient aucun script en ligne ni identifiant', function () {
     $c = Camera::create(['name' => 'A', 'ip' => '192.168.1.21', 'credentials' => 'x']);
     $c->setCredentials('compte-secret', 'mdp-secret');
     $html = $this->get('/cameras')->assertOk()->getContent();
-    expect($html)->toContain('src="/js/cameras.js"')->not->toContain('secret');
+    expect($html)->toContain('src="/js/cameras.js?v=')->not->toContain('secret');
     expect(preg_match('/<script(?![^>]*\bsrc=)/', $html))->toBe(0);
 });

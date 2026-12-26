@@ -69,5 +69,5 @@
     @endif
 @endsection
 @push('scripts')
-<script src="/js/cameras.js" defer></script>
+<script src="{{ \App\Support\Assets::js('cameras.js') }}" defer></script>
 @endpush

@@ -64,4 +64,4 @@ user root; pid $W/n.pid; error_log $W/err.log; events{}
 http { include /etc/nginx/mime.types; access_log off; client_body_temp_path $W/t1; proxy_temp_path $W/t2; fastcgi_temp_path $W/t3; uwsgi_temp_path $W/t4; scgi_temp_path $W/t5; include $W/site.conf; }
 EOC
 nginx -c "$W/nginx.conf"; sleep 1
-cd "$R/tools/e2e"; node live.js
+cd "$R/tools/e2e"; node "${E2E_SCRIPT:-live.js}"

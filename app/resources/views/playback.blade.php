@@ -41,5 +41,5 @@
 </div>
 @endsection
 @push('scripts')
-<script src="/js/playback.js" defer></script>
+<script src="{{ \App\Support\Assets::js('playback.js') }}" defer></script>
 @endpush

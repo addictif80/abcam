@@ -58,6 +58,6 @@
 </div>
 @endsection
 @push('scripts')
-<script src="/js/player.js" defer></script>
-<script src="/js/live.js" defer></script>
+<script src="{{ \App\Support\Assets::js('player.js') }}" defer></script>
+<script src="{{ \App\Support\Assets::js('live.js') }}" defer></script>
 @endpush
