@@ -25,6 +25,7 @@
                 <label style="margin:0;font-weight:400">Sensibilité <input type="number" class="js-det-sens" min="1" max="10" value="{{ $c->detect['sensitivity'] ?? 5 }}" style="width:4.5rem"></label>
                 <label style="margin:0;font-weight:400">Avant <input type="number" class="js-det-pre" min="0" max="30" value="{{ $c->pre_roll_s }}" style="width:4.5rem"> s</label>
                 <label style="margin:0;font-weight:400">Après <input type="number" class="js-det-post" min="0" max="120" value="{{ $c->post_roll_s }}" style="width:4.5rem"> s</label>
+                <button type="button" class="sec sm js-zones" data-id="{{ $c->id }}" data-name="{{ $c->name }}">Zones et masques</button>
                 <span class="js-detmsg muted"></span>
             </div>
         </div>
@@ -68,6 +69,25 @@
     </details>
     @endif
 @endsection
+<div id="zoned" hidden style="position:fixed;inset:0;z-index:50;background:#000c;overflow:auto;padding:.6rem">
+    <div class="card" style="max-width:56rem;margin:0 auto">
+        <strong>Zones et masques : <span id="zname"></span></strong>
+        <p class="muted" style="margin:.3rem 0">Dessinez des rectangles sur l'image. <b>Zone surveillée</b> : si vous en tracez, seules ces zones sont analysées. <b>Masque</b> : partie ignorée (voie publique, voisins, arbre) et retirée de toute image envoyée à un service d'analyse. L'enregistrement vidéo, lui, n'est pas modifié.</p>
+        <div class="row" style="gap:.3rem;margin:.3rem 0">
+            <button id="zmodezone" class="chip" type="button" aria-pressed="true" style="border-color:#2ecc71">▭ Zone surveillée</button>
+            <button id="zmodemask" class="chip" type="button" aria-pressed="false" style="border-color:#ff4d4d">▭ Masque</button>
+            <button id="zundo" class="sec sm" type="button">Annuler le dernier</button>
+            <button id="zclear" class="sec sm" type="button">Tout effacer</button>
+        </div>
+        <div style="position:relative;background:#111;aspect-ratio:16/9;border-radius:.4rem;overflow:hidden">
+            <img id="zimg" alt="Image de la caméra" style="position:absolute;inset:0;width:100%;height:100%;object-fit:fill">
+            <canvas id="zcv" style="position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:crosshair"></canvas>
+        </div>
+        <div id="zcount" class="muted" style="margin:.3rem 0"></div>
+        <div class="row" style="gap:.3rem"><button id="zsave" class="sm" type="button">Enregistrer</button><button id="zclose" class="sec sm" type="button">Fermer</button><span id="zmsg" class="muted" aria-live="polite"></span></div>
+    </div>
+</div>
 @push('scripts')
+<script src="{{ \App\Support\Assets::js('zones.js') }}" defer></script>
 <script src="{{ \App\Support\Assets::js('cameras.js') }}" defer></script>
 @endpush

@@ -1,5 +1,5 @@
 // Scénario navigateur : connexion + TOTP, direct WebRTC, repli MSE, grille, plein écran, disposition, droits.
-const { chromium } = require('playwright');
+const { chromium, devices } = require('playwright');
 const { execFileSync } = require('child_process');
 const fs = require('fs');
 const W = process.env.W;
@@ -241,6 +241,177 @@ const badges = (page) => page.$$eval('.tile .badge', (els) => els.map((e) => e.t
     await page.goto('https://127.0.0.1' + href);
     await page.waitForFunction(() => window.NvrPlayback && window.NvrPlayback.state.activeSeg, null, { timeout: 15000 });
     ok(await page.waitForFunction(() => { const v = [...document.querySelectorAll('.pbvideo')].find((x) => !x.hidden); return v && v.videoWidth === 1280 && v.currentTime > 0.3; }, null, { timeout: 15000 }).then(() => true).catch(() => false), '« Relire » ouvre la relecture à l\'instant de l\'événement (image décodée)');
+    await page.goto('https://127.0.0.1/');
+  }
+
+  // 6f. Chronologie complète : zoom, marqueurs d'événements, aperçus, saut d'événement, « événements seulement », signet, instantané, export, conservation, 2 caméras synchronisées
+  {
+    const csrfPost = (url, body) => page.evaluate(([u, b]) => fetch(u, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': document.querySelector('meta[name=csrf-token]').content }, body: JSON.stringify(b) }).then((r) => r.status), [url, body]);
+    ok(await csrfPost('/cameras/2/enregistrement', { mode: 'continuous', audio: false }) === 200, 'enregistrement continu activé sur la caméra 2');
+    const segCount = (cam) => page.evaluate((c) => fetch('/rec/' + c + '/range?from=' + new Date(Date.now() - 3600000).toISOString() + '&to=' + new Date(Date.now() + 3600000).toISOString()).then((r) => r.json()).then((j) => j.segments.length), cam);
+    for (let i = 0; i < 70 && (await segCount(2)) < 4; i++) await page.waitForTimeout(1000);
+    ok((await segCount(2)) >= 4, 'la caméra 2 enregistre aussi : ' + (await segCount(2)) + ' segments');
+    await page.goto('https://127.0.0.1/lecture?camera=1');
+    await page.waitForFunction(() => window.NvrPlayback && window.NvrPlayback.state.ready && window.NvrPlayback.state.segs >= 8 && window.NvrPlayback.state.events >= 1, null, { timeout: 20000 });
+    const S = () => page.evaluate(() => window.NvrPlayback.state);
+    const ev0 = (await page.evaluate(() => window.NvrPlayback.eventsList()))[0];
+    // zoom de la minute au jour
+    ok(await page.textContent('#zlabel') === 'Jour', 'chronologie : niveau initial « Jour »');
+    const labels = [];
+    for (let i = 0; i < 5; i++) { await page.click('#zin'); labels.push(await page.textContent('#zlabel')); }
+    ok(labels.join(',') === '6 h,1 h,15 min,5 min,1 min' && await page.isDisabled('#zin'), 'zoom du jour à la minute : ' + labels.join(' → '));
+    for (let i = 0; i < 5; i++) await page.click('#zout');
+    ok(await page.textContent('#zlabel') === 'Jour' && await page.isDisabled('#zout'), 'dézoom jusqu\'au jour');
+    // marqueur d'événement lisible une fois dézoomé : un appui dessus sélectionne l'événement et lance la relecture avant le début
+    const pt = await page.evaluate((t) => window.NvrPlayback.pointOf(t + 1000, 0), ev0.start);
+    const orange = await page.evaluate(([x, y]) => { const c = document.getElementById('tl'), r = c.getBoundingClientRect(), d = window.devicePixelRatio || 1, ctx = c.getContext('2d'); let n = 0;
+      for (let dx = -25; dx <= 25; dx++) { const px = ctx.getImageData(Math.round((x + dx - r.left) * d), Math.round((y - r.top) * d), 1, 1).data; if (px[0] > 200 && px[1] > 130 && px[1] < 190 && px[2] < 90) n++; } return n; }, [pt.x, pt.y]);
+    ok(orange >= 3, 'marqueur d\'événement orange (« mouvement ») visible au zoom « Jour » (' + orange + ' pixels orange sur la ligne)');
+    await page.mouse.click(pt.x, pt.y);
+    await page.waitForSelector('#evsel:not([hidden])', { timeout: 5000 });
+    ok(Math.abs((await S()).cur - (ev0.start - 3000)) < 4000 && (await page.textContent('#evseltxt')).includes('Mouvement'), 'appui sur le marqueur : événement sélectionné, lecture 3 s avant');
+    ok(await page.waitForFunction(() => { const v = [...document.querySelectorAll('.pbvideo')].find((x) => !x.hidden); return v && v.videoWidth === 1280 && v.currentTime > 0.2; }, null, { timeout: 15000 }).then(() => true).catch(() => false), 'lecture de l\'événement (image décodée)');
+    // aperçu au survol : vignette de l'événement, puis image de l'enregistrement hors événement
+    await page.mouse.move(pt.x - 3, pt.y); await page.mouse.move(pt.x, pt.y);
+    ok(await page.waitForFunction(() => { const p = document.getElementById('tlpop'), i = document.getElementById('tlpopimg'); return !p.hidden && i.complete && i.naturalWidth > 0 && i.src.includes('/vignette'); }, null, { timeout: 8000 }).then(() => true).catch(() => false), 'survol d\'un événement : vignette affichée');
+    const quiet = await page.evaluate(() => { const l = window.NvrPlayback; const e = l.eventsList(); return null; });
+    const segs0 = await page.evaluate(() => fetch('/rec/1/range?from=' + new Date(Date.now() - 3600000).toISOString() + '&to=' + new Date(Date.now() + 3600000).toISOString()).then((r) => r.json()).then((j) => j.segments));
+    const evs1 = await page.evaluate(() => window.NvrPlayback.eventsList());
+    const free = segs0.map((s) => Date.parse(s.start) + 20000).find((t) => evs1.every((e) => t < e.start - 8000 || t > e.end + 8000));
+    if (free) {
+      for (let i = 0; i < 3; i++) await page.click('#zin');                    // 15 min : 1 px ≈ 1 s, le pointage d'un marqueur ne déborde plus
+      const q = await page.evaluate((t) => window.NvrPlayback.pointOf(t, 0), free);
+      const probeUrl = await page.evaluate((t) => fetch('/rec/1/frame?t=' + encodeURIComponent(new Date(Math.floor(t / 5000) * 5000).toISOString()) + '&w=160').then(async (r) => [r.status, r.headers.get('content-type'), (await r.arrayBuffer()).byteLength]), free);
+      console.log('   diagnostic /rec/1/frame :', JSON.stringify(probeUrl), '| ev/tl :', fs.existsSync(W + '/vol/ev/tl/cam1') ? fs.readdirSync(W + '/vol/ev/tl/cam1').join(',') : 'absent');
+      await page.mouse.move(q.x + 40, q.y); await page.mouse.move(q.x, q.y);
+      ok(await page.waitForFunction(() => { const i = document.getElementById('tlpopimg'); return !document.getElementById('tlpop').hidden && i.complete && i.naturalWidth === 160 && i.src.includes('/frame?'); }, null, { timeout: 10000 }).then(() => true).catch(() => false), 'survol de la chronologie : image de l\'enregistrement à cet instant (160 px, générée à la demande)');
+      await page.mouse.move(5, 5);
+      for (let i = 0; i < 3; i++) await page.click('#zout');
+    } else ok(true, 'survol hors événement : non testé (événements trop rapprochés)');
+    await page.mouse.move(5, 5);
+    // filtre par type, saut d'événement en événement
+    await page.click('#typefilter [data-type=motion]');
+    ok((await S()).events === 0, 'filtre par type : « mouvement » masqué, plus aucun événement visible');
+    await page.click('#evnext'); ok((await page.textContent('#pbmsg')).includes('Aucun événement'), 'saut sans événement visible : message clair');
+    await page.click('#typefilter [data-type=motion]');
+    ok((await S()).events >= 1, 'filtre par type : « mouvement » de nouveau affiché');
+    await page.evaluate((t) => window.NvrPlayback.seek(t, false), segs0[1] ? Date.parse(segs0[1].start) : ev0.start - 60000);
+    await page.click('#evnext'); await page.waitForTimeout(600);
+    ok(Math.abs((await S()).cur - (evs1.find((e) => e.start > Date.parse(segs0[1].start) + 3500).start - 3000)) < 4000, 'bouton « Événement › » : saut au prochain événement');
+    await page.click('#play'); await page.waitForTimeout(300);                 // pause : le curseur ne bouge plus tout seul
+    const afterNext = (await S()).cur;
+    await page.click('#evprev'); await page.waitForTimeout(600);
+    ok((await S()).cur < afterNext - 1000 || (await page.textContent('#pbmsg')).includes('Aucun événement plus ancien'), 'bouton « ‹ Événement » : saut vers un événement plus ancien, ou message s\'il n\'y en a pas');
+    // mode « événements seulement » : hors événement, la lecture saute directement au prochain
+    await page.evaluate((t) => window.NvrPlayback.seek(t, true), Date.parse(segs0[1].start) + 1000);
+    await page.check('#evonly'); await page.waitForTimeout(1500);
+    const inEv = await page.evaluate(() => { const s = window.NvrPlayback.state, ev = window.NvrPlayback.eventsList(); return ev.some((e) => s.cur >= e.start - 3500 && s.cur <= e.end + 6500); });
+    ok(inEv, 'mode « événements seulement » : la lecture est placée dans un événement');
+    await page.uncheck('#evonly'); await page.click('#play'); await page.waitForTimeout(300);
+    // signet
+    const mk0 = (await S()).marks;
+    await page.fill('#bmlabel', 'Livraison colis'); await page.click('#bmadd');
+    await page.waitForFunction((n) => window.NvrPlayback.state.marks === n + 1, mk0, { timeout: 8000 });
+    ok(await page.isVisible('#bmlist [data-bm]') && (await page.textContent('#bmlist')).includes('Livraison colis'), 'signet ajouté, listé avec son nom');
+    await page.click('#bmlist [data-del]'); await page.waitForFunction((n) => window.NvrPlayback.state.marks === n, mk0, { timeout: 8000 });
+    ok(true, 'signet supprimé');
+    // instantané
+    await page.evaluate((t) => window.NvrPlayback.seek(t, false), Date.parse(segs0[2].start) + 5000);
+    const [dl] = await Promise.all([page.waitForEvent('download', { timeout: 20000 }), page.click('#snap')]);
+    const snapPath = await dl.path(); const snapBytes = fs.readFileSync(snapPath);
+    ok(snapBytes.length > 5000 && snapBytes[0] === 0xff && snapBytes[1] === 0xd8 && /^instantane-/.test(dl.suggestedFilename()), 'instantané : JPEG de ' + snapBytes.length + ' octets (' + dl.suggestedFilename() + ')');
+    // export d'une plage début / fin
+    const a = Date.parse(segs0[2].start) + 2000;
+    await page.evaluate((t) => window.NvrPlayback.seek(t, false), a); await page.click('#markin');
+    await page.evaluate((t) => window.NvrPlayback.seek(t, false), a + 20000); await page.click('#markout');
+    ok((await page.textContent('#marktxt')).includes('→'), 'plage début → fin choisie');
+    await page.click('#export');
+    await page.waitForSelector('#actmsg a', { timeout: 40000 });
+    const href = await page.getAttribute('#actmsg a', 'href');
+    const exp = await page.evaluate((h) => fetch(h).then(async (r) => [r.status, r.headers.get('content-type'), r.headers.get('content-disposition'), Array.from(new Uint8Array(await r.arrayBuffer()))]), href);
+    fs.writeFileSync(W + '/export.mp4', Buffer.from(exp[3]));
+    const dur = parseFloat(execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', W + '/export.mp4']).toString());
+    ok(exp[0] === 200 && exp[1] === 'video/mp4' && /attachment/.test(exp[2]) && dur > 18 && dur < 26, 'export : MP4 de ' + dur.toFixed(1) + ' s pour 20 s demandées (' + exp[3].length + ' octets)');
+    // conservation de la plage
+    const locked = () => page.evaluate(() => fetch('/rec/1/range?from=' + new Date(Date.now() - 3600000).toISOString() + '&to=' + new Date(Date.now() + 3600000).toISOString()).then((r) => r.json()).then((j) => j.segments.filter((s) => s.locked).length));
+    await page.evaluate(() => fetch('/evenements/liste?locked=1').then((r) => r.json()).then((j) => Promise.all(j.events.map((e) => fetch('/evenements/' + e.id + '/verrou', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': document.querySelector('meta[name=csrf-token]').content }, body: JSON.stringify({ locked: false }) })))));
+    const fresh = await page.evaluate(() => fetch('/rec/1/range?from=' + new Date(Date.now() - 3600000).toISOString() + '&to=' + new Date(Date.now() + 3600000).toISOString()).then((r) => r.json()).then((j) => j.segments.filter((s) => !s.locked)));
+    const target = fresh[fresh.length - 3];
+    await page.click('#markclear');
+    await page.evaluate((t) => window.NvrPlayback.seek(t, false), Date.parse(target.start) + 5000); await page.click('#markin');
+    await page.evaluate((t) => window.NvrPlayback.seek(t, false), Date.parse(target.start) + 25000); await page.click('#markout');
+    const l0 = await locked(); await page.click('#lock'); await page.waitForTimeout(1200); const l1 = await locked();
+    ok(l1 > l0, 'conservation de la plage : segments verrouillés ' + l0 + ' → ' + l1);
+    await page.click('#unlock'); await page.waitForTimeout(1200);
+    if (await locked() !== l0) console.log('   diagnostic verrous :', JSON.stringify(await page.evaluate((t0) => fetch('/rec/1/range?from=' + new Date(Date.now() - 3600000).toISOString() + '&to=' + new Date(Date.now() + 3600000).toISOString()).then((r) => r.json()).then((j) => ({ cible: t0, verrouilles: j.segments.filter((s) => s.locked).map((s) => s.start.slice(11, 19)), evenements: j.events.map((e) => [e.start.slice(11, 19), e.end.slice(11, 19), e.locked]) })), target.start)));
+    ok(await locked() === l0, 'plage libérée : segments verrouillés ' + l1 + ' → ' + (await locked()) + ' (les segments d\'un événement conservé restent protégés)');
+    await page.click('#markclear');
+    // deux caméras lues en même temps, sur une même horloge
+    await page.goto('https://127.0.0.1/lecture?cams=1,2');
+    await page.waitForFunction(() => window.NvrPlayback && window.NvrPlayback.state.ready && window.NvrPlayback.state.lanes === 2 && window.NvrPlayback.state.segs >= 4, null, { timeout: 20000 });
+    const c2 = await page.evaluate(() => fetch('/rec/2/range?from=' + new Date(Date.now() - 3600000).toISOString() + '&to=' + new Date(Date.now() + 3600000).toISOString()).then((r) => r.json()).then((j) => j.segments));
+    const both = Date.parse(c2[Math.max(0, c2.length - 12)].start) + 2000;       // un instant couvert par les deux caméras, avec au moins 30 s de lecture devant
+    await page.evaluate((t) => window.NvrPlayback.seek(t, true), both);
+    ok(await page.waitForFunction(() => { const vs = [...document.querySelectorAll('.lane')].map((l) => [...l.querySelectorAll('video')].find((x) => !x.hidden)); return vs.length === 2 && vs.every((v) => v.videoWidth === 1280 && v.currentTime > 0.5 && !v.paused); }, null, { timeout: 20000 }).then(() => true).catch(() => false), '2 caméras : les deux voies décodent et avancent');
+    await page.waitForTimeout(6000);
+    const sync = await page.evaluate(() => { const st = window.NvrPlayback.state; return { cur: st.cur, segs: st.laneSegs, t: [...document.querySelectorAll('.lane')].map((l) => [...l.querySelectorAll('video')].find((x) => !x.hidden).currentTime) }; });
+    if (!sync.segs.every(Boolean)) console.log('   diagnostic 2 caméras :', JSON.stringify(await S()), 'c2[0]=', c2[0].start, 'both=', new Date(both).toISOString());
+    ok(sync.segs.length === 2 && sync.segs.every(Boolean), '2 caméras : un segment actif par voie (' + JSON.stringify(sync.segs) + ')');
+    const clk = await page.evaluate(() => window.NvrPlayback.state.laneClock.concat([window.NvrPlayback.state.cur]));
+    ok(clk.every((c) => c !== null) && Math.abs(clk[0] - clk[1]) < 1500 && Math.abs(clk[0] - clk[2]) < 1500, '2 caméras : les deux voies restent synchronisées (écart ' + Math.round(Math.abs(clk[0] - clk[1])) + ' ms après 6 s de lecture)');
+    await page.click('#speed', { force: true }); await page.selectOption('#speed', '4'); await page.waitForTimeout(800);
+    ok(await page.evaluate(() => [...document.querySelectorAll('.pbvideo')].filter((v) => !v.hidden).every((v) => v.playbackRate === 4)), '2 caméras : vitesse ×4 appliquée aux deux voies');
+    await page.selectOption('#speed', '1');
+    await page.click('#play'); await page.waitForTimeout(300);                                             // pause avant de mesurer
+    const sync2 = (await S()).cur;
+    await page.click('#back10'); await page.waitForTimeout(1500);
+    const after = await page.evaluate(() => { const st = window.NvrPlayback.state; return { cur: st.cur, d: [...document.querySelectorAll('.lane')].map((l) => { const v = [...l.querySelectorAll('video')].find((x) => !x.hidden); return v.currentTime; }), segStart: null }; });
+    ok(sync2 - after.cur > 8000 && sync2 - after.cur < 12500 && after.d.every((t) => t >= 0), '2 caméras : « −10 s » recule les deux voies (curseur ' + Math.round((sync2 - after.cur) / 1000) + ' s en arrière)');
+    // téléphone : glisser du temps au doigt (chronologie zoomée), appui sur la chronologie, pincement pour zoomer
+    {
+      const mctx = await browser.newContext({ ...devices['Pixel 7'], ignoreHTTPSErrors: true, storageState: await ctx.storageState() });
+      const mp = await mctx.newPage(); const cdp = await mctx.newCDPSession(mp);
+      const touch = (type, pts) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: pts.map((q, i) => ({ x: q[0], y: q[1], id: i })) });
+      await mp.goto('https://127.0.0.1/lecture?camera=1');
+      await mp.waitForFunction(() => window.NvrPlayback && window.NvrPlayback.state.ready && window.NvrPlayback.state.segs >= 8, null, { timeout: 20000 });
+      const MS = () => mp.evaluate(() => window.NvrPlayback.state);
+      const box = await mp.locator('#tl').boundingBox(); const ty = box.y + 24;
+      const segsM = await mp.evaluate(() => fetch('/rec/1/range?from=' + new Date(Date.now() - 3600000).toISOString() + '&to=' + new Date(Date.now() + 3600000).toISOString()).then((r) => r.json()).then((j) => j.segments));
+      await mp.evaluate((t) => window.NvrPlayback.seek(t, false), Date.parse(segsM[3].start) + 1000);
+      const lv0 = (await MS()).level;
+      const cx = box.x + box.width / 2;
+      await touch('touchStart', [[cx - 30, ty], [cx + 30, ty]]);
+      for (let i = 1; i <= 8; i++) await touch('touchMove', [[cx - 30 - i * 12, ty], [cx + 30 + i * 12, ty]]);
+      await touch('touchEnd', []);
+      await mp.waitForTimeout(300);
+      ok((await MS()).level < lv0, 'téléphone : pincement à deux doigts = zoom avant (niveau ' + lv0 + ' → ' + (await MS()).level + ')');
+      const SPANS = [60, 300, 900, 3600, 21600, 86400].map((v) => v * 1000);
+      while ((await MS()).level > 1) await mp.click('#zin');
+      while ((await MS()).level < 1) await mp.click('#zout');
+      await mp.evaluate((t) => window.NvrPlayback.seek(t, false), Date.parse(segsM[segsM.length - 12].start) + 1000);
+      await mp.waitForTimeout(300);
+      const c0 = (await MS()).cur, span = SPANS[1];
+      await touch('touchStart', [[cx - 80, ty]]);
+      for (let i = 1; i <= 10; i++) await touch('touchMove', [[cx - 80 + i * 16, ty]]);
+      await mp.waitForTimeout(300);
+      const during = (await MS()).cur;
+      await touch('touchEnd', []);
+      await mp.waitForTimeout(600);
+      const expected = (160 / box.width) * span;                         // 160 px vers la droite = on remonte le temps d'autant
+      ok(Math.abs((c0 - during) - expected) < expected * 0.12 + 1500, 'téléphone : glisser 160 px vers la droite recule le temps de ' + Math.round((c0 - during) / 1000) + ' s (attendu ≈ ' + Math.round(expected / 1000) + ' s)');
+      ok((await MS()).activeSeg !== null, 'téléphone : relâcher replace la lecture sur un enregistrement à l\'instant atteint');
+      await mp.evaluate((t) => window.NvrPlayback.seek(t, false), Date.parse(segsM[segsM.length - 12].start) + 1000);
+      await mp.waitForTimeout(300);
+      const before = (await MS()).cur;
+      await touch('touchStart', [[cx - 100, ty]]); await touch('touchEnd', []);
+      await mp.waitForTimeout(500);
+      const tapExpected = before - (100 / box.width) * span;
+      ok(Math.abs((await MS()).cur - tapExpected) < (25 / box.width) * span + 2500, 'téléphone : un appui à 100 px à gauche du curseur saute ' + Math.round((before - (await MS()).cur) / 1000) + ' s en arrière (attendu ≈ ' + Math.round((before - tapExpected) / 1000) + ' s)');
+      await mp.screenshot({ path: W + '/mobile_relecture.png' });
+      await mctx.close();
+    }
+    await page.click('#camchips [data-cam="2"]'); await page.waitForFunction(() => window.NvrPlayback.state.lanes === 1, null, { timeout: 5000 });
+    ok(true, 'caméra retirée de la lecture synchronisée');
     await page.goto('https://127.0.0.1/');
   }
 

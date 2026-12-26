@@ -65,9 +65,20 @@ Route::middleware([EnsureInstalled::class])->group(function () {
             Route::get('/{camera}/range', 'range')->whereNumber('camera')->middleware('throttle:240,1,rec-range:');
             Route::get('/seg/{segment}', 'file')->whereNumber('segment')->middleware('throttle:1200,1,rec-file:');
         });
+        Route::prefix('rec')->controller(\App\Http\Controllers\RecordingToolsController::class)->group(function () {
+            Route::get('/{camera}/frame', 'frame')->whereNumber('camera')->middleware('throttle:300,1,rec-frame:');
+            Route::get('/{camera}/instantane', 'snapshot')->whereNumber('camera')->middleware('throttle:30,1,rec-snap:');
+            Route::post('/{camera}/signets', 'addBookmark')->whereNumber('camera')->middleware('throttle:30,1,rec-bm-add:');
+            Route::post('/signets/{bookmark}/supprimer', 'deleteBookmark')->whereNumber('bookmark')->middleware('throttle:60,1,rec-bm-del:');
+            Route::post('/{camera}/verrou', 'lockRange')->whereNumber('camera')->middleware('throttle:30,1,rec-lock:');
+            Route::post('/{camera}/exports', 'startExport')->whereNumber('camera')->middleware('throttle:10,1,rec-export:');
+            Route::get('/exports/{export}', 'exportStatus')->whereNumber('export')->middleware('throttle:240,1,rec-export-st:');
+            Route::get('/exports/{export}/fichier', 'exportFile')->whereNumber('export')->middleware('throttle:20,1,rec-export-dl:');
+        });
         Route::middleware('role:admin')->controller(\App\Http\Controllers\RecordingAdminController::class)->group(function () {
             Route::post('/cameras/{camera}/enregistrement', 'camera')->whereNumber('camera')->middleware('throttle:30,1,rec-mode:');
             Route::post('/cameras/{camera}/detection', 'detection')->whereNumber('camera')->middleware('throttle:30,1,rec-detect:');
+            Route::get('/cameras/{camera}/apercu', 'preview')->whereNumber('camera')->middleware('throttle:30,1,cam-preview:');
             Route::post('/stockage/retention', 'retention')->middleware('throttle:20,1,rec-retention:');
             Route::get('/stockage/etat', 'status');
         });

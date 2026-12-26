@@ -9,6 +9,7 @@ import subprocess
 import threading
 import time
 import uuid
+from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 
@@ -18,6 +19,7 @@ from .onvif import OnvifClient, OnvifError
 from .patrol import PatrolRunner, parse_plan
 from .recorder import RecorderManager, parse_cfg
 from .detector import MotionManager
+from . import media
 from .events import EventManager
 from .motion import parse_detect
 from .ring import Ring
@@ -104,6 +106,9 @@ class Service:
         self.ring = Ring(cfg.ring_dir, cfg.rtsp_port) if self.db else None
         self.events = EventManager(self.db, cfg.storage_root, cfg.require_mount, self._grab_frame, self.ring, cfg.segment_s) if self.db else None
         self.motion = MotionManager(self.events, cfg.rtsp_port, self.last_ptz) if self.events else None
+        self.exporter = media.Exporter(self.db, cfg.storage_root, cfg.require_mount) if self.db else None
+        if self.rec:
+            self.rec.extra_maintenance.append(self.exporter.purge)
 
     def ip_allowed(self, ip: str) -> bool:
         try:
@@ -253,6 +258,27 @@ class Service:
         self.ring.apply(ring)
         self.motion.apply(cfgs)
 
+    def timeline_frame(self, body: dict):
+        """Image d'un enregistrement à un instant donné (survol de la chronologie, instantané) : renvoie le chemin relatif d'un fichier en cache."""
+        if not self.db:
+            return 503, {"error": "enregistrement non configuré"}
+        cid, w = int(body.get("camera", 0)), int(body.get("width", 0))
+        if cid not in self.cams or w not in (0, 160, 320, 640):
+            return 400, {"error": "paramètres invalides"}
+        try:
+            at = datetime.fromisoformat(str(body.get("at", "")).replace("Z", "+00:00"))
+        except ValueError:
+            return 400, {"error": "instant invalide"}
+        if at.tzinfo is None:
+            return 400, {"error": "instant sans fuseau"}
+        rel = media.cached_frame(self.db, self.cfg.storage_root, cid, at.astimezone(timezone.utc), w, require_mount=self.cfg.require_mount)
+        return (200, {"path": rel}) if rel else (404, {"error": "aucun enregistrement à cet instant"})
+
+    def export_start(self, eid: int):
+        if not self.exporter:
+            return 503, {"error": "enregistrement non configuré"}
+        return (202, {"ok": True}) if self.exporter.start(eid) else (404, {"error": "export introuvable ou déjà lancé"})
+
     def camera_frame(self, cid: int):
         if cid not in self.cams:
             return 404, {"error": "caméra inconnue"}
@@ -275,6 +301,11 @@ class Service:
                 return self.snapshot(body)
             if method == "POST" and path == "/sync":
                 return self.sync(body)
+            if method == "POST" and path == "/frame":
+                return self.timeline_frame(body)
+            m = re.match(r"^/export/(\d{1,9})$", path)
+            if method == "POST" and m:
+                return self.export_start(int(m.group(1)))
             m = re.match(r"^/ptz/(\d{1,6})/([a-z/]{2,16})$", path)
             if m:
                 return self.ptz(int(m.group(1)), m.group(2), method, body)

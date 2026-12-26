@@ -51,10 +51,24 @@ class PlaybackController extends Controller
         $rows = DB::table('segments')->where('camera_id', $camera->id)
             ->where('start_at', '<', $to->format('Y-m-d H:i:s'))->where('end_at', '>', $from->format('Y-m-d H:i:s'))
             ->orderBy('start_at')->limit(4000)->get(['id', 'start_at', 'end_at', 'locked', 'has_audio']);
+        $f = $from->format('Y-m-d H:i:s.v');
+        $t = $to->format('Y-m-d H:i:s.v');
+        $events = DB::table('events')->where('camera_id', $camera->id)->where('started_at', '<', $t)->whereRaw('COALESCE(ended_at, started_at) > ?', [$f])
+            ->orderBy('started_at')->limit(2000)->get(['id', 'started_at', 'ended_at', 'type', 'confidence', 'locked', 'thumb_path']);
+        $marks = DB::table('bookmarks')->where('camera_id', $camera->id)->where('at', '>=', $f)->where('at', '<', $t)->orderBy('at')->limit(500)->get(['id', 'at', 'label', 'user_id']);
+        $me = $request->user();
 
-        return response()->json(['segments' => $rows->map(fn ($r) => [
-            'id' => $r->id, 'start' => $this->iso($r->start_at), 'end' => $this->iso($r->end_at), 'locked' => (bool) $r->locked, 'audio' => (bool) $r->has_audio,
-        ])->all()])->header('Cache-Control', 'private, no-store');
+        return response()->json([
+            'segments' => $rows->map(fn ($r) => [
+                'id' => $r->id, 'start' => $this->iso($r->start_at), 'end' => $this->iso($r->end_at), 'locked' => (bool) $r->locked, 'audio' => (bool) $r->has_audio,
+            ])->all(),
+            'events' => $events->map(fn ($e) => [
+                'id' => $e->id, 'start' => $this->iso($e->started_at), 'end' => $this->iso($e->ended_at ?? $e->started_at), 'type' => $e->type, 'confidence' => $e->confidence,
+                'locked' => (bool) $e->locked, 'has_thumb' => $e->thumb_path !== null,
+            ])->all(),
+            'bookmarks' => $marks->map(fn ($m) => ['id' => $m->id, 'at' => $this->iso($m->at), 'label' => $m->label, 'mine' => $m->user_id === $me->id || $me->isAdmin()])->all(),
+            'can_export' => CameraAccess::can($me, $camera->id, 'export'),
+        ])->header('Cache-Control', 'private, no-store');
     }
 
     /** Fichier d'un segment : le droit est vérifié ICI, puis Nginx sert le fichier (X-Accel-Redirect, plages d'octets comprises). */

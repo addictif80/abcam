@@ -13,6 +13,7 @@ from pathlib import Path
 
 from .db import Db, from_db, to_db
 from .motion import DetectCfg, confidence
+from . import media
 from .storage import volume_ready
 
 log = logging.getLogger("nvr.events")
@@ -143,13 +144,7 @@ class EventManager:
             out = self._paths(cam, eid, start, ".mp4")
             if not self._ensure_dir(cam):
                 return
-            offset = max(0.0, (w0 - files[0][0]).total_seconds())
-            with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False) as lst:
-                for f in files:
-                    lst.write(f"file '{f[2]}'\n")
-            ok = _run([self.ffmpeg, "-hide_banner", "-loglevel", "error", "-y", "-f", "concat", "-safe", "0", "-i", lst.name, "-ss", f"{offset:.2f}",
-                       "-t", f"{(w1 - w0).total_seconds():.2f}", "-c", "copy", "-movflags", "+faststart", str(self.root / out)], 120)
-            Path(lst.name).unlink(missing_ok=True)
+            ok = media.build_mp4(files, w0, w1, self.root / out, self.ffmpeg, 120)
             if ok and (self.root / out).exists() and (self.root / out).stat().st_size > 0:
                 self.db.execute("UPDATE events SET clip_path = ? WHERE id = ?", (out, eid))
                 self.stats["clips"] += 1
@@ -172,8 +167,7 @@ class EventManager:
 
     def _sources(self, cam: int, w0: datetime, w1: datetime) -> list[tuple[datetime, datetime, str]]:
         """(début, fin, chemin absolu) des fichiers qui couvrent [w0, w1] : segments enregistrés, sinon tampon glissant."""
-        rows = self.db.query("SELECT start_at, end_at, path FROM segments WHERE camera_id = ? AND start_at < ? AND end_at > ? ORDER BY start_at", (cam, to_db(w1), to_db(w0)))
-        out = [(from_db(r["start_at"]), from_db(r["end_at"]), str(self.root / r["path"])) for r in rows if (self.root / r["path"]).is_file()]
+        out = media.segments_for(self.db, self.root, cam, w0, w1)
         if out:
             return out
         return self.ring.files(cam, w0, w1) if self.ring else []

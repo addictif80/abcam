@@ -151,6 +151,7 @@ class RecorderManager:
         self.disk_full = False
         self.lock = threading.RLock()
         self.last_maintenance = 0.0
+        self.extra_maintenance = []                   # rappels supplémentaires (exports expirés, images de chronologie) appelés avec la date
 
     def volume_ok(self) -> bool:
         return volume_ready(self.root, self.require_mount)
@@ -212,6 +213,8 @@ class RecorderManager:
                 retention.purge_expired(self.db, self.root, dt, self.retention_days(), self.require_mount)
                 active = {f"rec/cam{c}/{r._newest().name}" for c, r in self.recorders.items() if r._newest()}
                 retention.reconcile(self.db, self.root, dt, self.require_mount, active=active)
+                for fn in self.extra_maintenance:
+                    fn(dt)
             except Exception:  # noqa: BLE001 — l'entretien ne doit jamais arrêter l'enregistrement
                 log.exception("entretien du stockage")
 

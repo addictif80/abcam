@@ -85,7 +85,9 @@ it('calendrier : jours locaux (Europe/Paris) ayant des enregistrements', functio
 it('page de relecture : liste uniquement les caméras autorisées, sans script en ligne', function () {
     ($this->as)($this->user);
     $html = $this->get('/lecture')->assertOk()->getContent();
-    expect($html)->toContain('Entrée')->not->toContain('Jardin')->not->toContain('192.168')->and(preg_match('/<script(?![^>]*\bsrc=)/', $html))->toBe(0);
+    preg_match("/data-cameras='([^']*)'/", $html, $dm);
+    $names = array_column(json_decode(html_entity_decode($dm[1]), true), 'name');
+    expect($names)->toBe(['Entrée'])->and($html)->not->toContain('Jardin')->not->toContain('192.168')->and(preg_match('/<script(?![^>]*\bsrc=)/', $html))->toBe(0);
     $js = file_get_contents(public_path('js/playback.js'));
     preg_match_all('/\$\(\'([A-Za-z0-9_+-]+)\'\)/', $js, $m);
     expect(array_values(array_filter(array_unique($m[1]), fn ($id) => ! str_contains($html, 'id="'.$id.'"'))))->toBe([]);

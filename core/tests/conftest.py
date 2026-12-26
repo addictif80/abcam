@@ -45,7 +45,7 @@ def db(schema_file, tmp_path, mysql_ready):
     from nvr_core.db import Db
     if mysql_ready:
         sock, admin = mysql_ready
-        for t in ("bookmarks", "events", "segments", "cameras"):
+        for t in ("exports", "bookmarks", "events", "segments", "cameras"):
             admin.execute(f"DELETE FROM {t}")
         for i, (n, ip) in enumerate((("Entrée", "192.168.1.21"), ("Jardin", "192.168.1.22")), 1):
             admin.execute("INSERT INTO cameras (id, name, ip, credentials, created_at, updated_at) VALUES (?, ?, ?, 'x', NOW(), NOW())", (i, n, ip))

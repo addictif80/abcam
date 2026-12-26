@@ -46,3 +46,27 @@ Sensibilité réelle : dépend de la scène (arbres, pluie, insectes, phares). R
 
 ### Limites connues
 Les zones et masques ne se dessinent pas encore (5c). Les types « personne / véhicule / animal / colis » n'apparaissent qu'avec l'IA (phase 5). Un clip d'un événement très long est limité par le tampon (150 s) en l'absence d'enregistrement continu.
+
+
+## Lot 5c : chronologie complète, extraits, signets, éditeur de zones
+
+### Fait
+- **Relecture multi-caméras** : jusqu'à 4 caméras lues en même temps sur UNE horloge commune. La première (★) pilote le temps ; les autres se recalent si elles dérivent de plus de 0,8 s. Une voie sans enregistrement à cet instant est grisée (« Pas d'enregistrement ») sans arrêter les autres. Un trou commun à toutes les voies est franchi tout seul.
+- **Chronologie** : zoom 1 min / 5 min / 15 min / 1 h / 6 h / jour (boutons, molette, pincement). Zoomé, un glissement du doigt fait défiler le temps sous le curseur central ; au niveau « Jour », il déplace le curseur. Un appui sur la chronologie saute à l'instant touché. Segments conservés en orange.
+- **Événements sur la chronologie** : couleur et icône par type (mouvement, personne, véhicule, animal, colis), largeur minimale pour rester visibles une fois dézoomé, verrou 🔒 ; un appui sur un marqueur ouvre sa fiche (vignette, durée, confiance) et lance la lecture 3 s avant ; **filtre par type** ; **‹ Événement / Événement ›** (saut d'événement en événement) ; **« Événements seulement »** (la lecture saute les temps morts : 3 s avant, 6 s après chaque événement).
+- **Aperçus au survol** (souris) : vignette de l'événement, ou image de l'enregistrement à l'instant survolé (160 px, générée à la demande par FFmpeg depuis les segments, mise en cache sous `ev/tl`, purgée après 1 h).
+- **Calendrier** : sélecteur de date, jour précédent / suivant, « Aujourd'hui ». **Vitesses** 0,5× à 16×, **image par image**, −10 s / −1 min / +10 s / +1 min, **Retour au direct**.
+- **Instantané** (JPEG pleine résolution à l'instant du curseur), **signets** (nom, liste, suppression des siens), **plage Début / Fin** pour **exporter un extrait** (MP4 sans réencodage, 30 min maximum, 2 exports simultanés par personne, disponible 24 h) et **conserver une plage** contre la purge (6 h maximum).
+- **Droits** : lecture = droit « voir » sur la caméra ; instantané, signet, export, conservation = droit « export » (jamais pour un « viewer »). Un export n'est téléchargeable que par son auteur ou un administrateur, tant que le droit d'export existe encore ; chaque instantané, export et conservation est inscrit dans le journal d'audit.
+- **Éditeur de zones et de masques** (écran Caméras → « Zones et masques ») : rectangles dessinés au doigt ou à la souris sur une image de la caméra. Zone surveillée = seule cette partie de l'image est analysée ; masque = partie ignorée (voie publique, voisins). Les masques sont aussi ceux qui seront appliqués avant tout envoi d'image à un service d'analyse (phase 5). **Ils ne floutent pas l'enregistrement vidéo**, qui reste non réencodé.
+
+### Vérifié
+pytest : instantané à un instant donné, sans enregistrement, sans volume, cache d'images, export (durée, codec copié, expiration, purge), plages invalides, volume absent. Pest : plage + événements + signets, droits par rôle sur chaque route, chemins hostiles refusés, export (statut, téléchargement, expiration), conservation sans déverrouiller ce qu'un événement protège. Essai navigateur de bout en bout : zoom, marqueurs, survol, filtres, saut, signet, instantané, export lu par FFprobe, conservation, deux caméras synchronisées.
+
+### Non vérifié (vraies caméras / téléphones)
+Pincement à deux doigts sur téléphone ; glisser du temps au doigt sur la chronologie zoomée ; fluidité de 4 voies simultanées sur le téléphone et la VM ; lecture à 16× sur de gros flux 2K ; décalage réel entre caméras (horloges des Tapo non synchronisées : la synchronisation se fait sur l'heure d'enregistrement du serveur, pas sur celle des caméras).
+
+### Limites connues
+- Déverrouiller une plage ne libère pas les segments situés dans le voisinage (−70 s / +90 s) d'un événement verrouillé : ils restent protégés par celui-ci.
+- La première image des segments d'extrait peut précéder le début demandé de quelques secondes (coupe à l'image clé, sans réencodage).
+- Les modes d'enregistrement « sur événement » et « planning » arrivent au lot 5d.

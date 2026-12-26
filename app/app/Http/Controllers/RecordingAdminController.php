@@ -45,6 +45,22 @@ class RecordingAdminController extends Controller
         return response()->json(['ok' => true, 'sync' => $sync['ok']]);
     }
 
+    /** Image actuelle d'une caméra (flux secondaire), pour dessiner zones et masques. Administrateurs seulement. */
+    public function preview(Camera $camera)
+    {
+        try {
+            [$code, $r] = $this->core->get("/camera/{$camera->id}/frame", 30);
+        } catch (CoreUnavailable) {
+            return response()->json(['error' => 'Service de caméras injoignable.'], 503);
+        }
+        $jpg = $code === 200 ? base64_decode((string) ($r['jpeg_b64'] ?? ''), true) : false;
+        if (! $jpg || ! str_starts_with($jpg, "\xff\xd8")) {
+            return response()->json(['error' => 'Aucune image reçue de la caméra.'], 502);
+        }
+
+        return response($jpg, 200, ['Content-Type' => 'image/jpeg', 'Cache-Control' => 'private, no-store', 'X-Content-Type-Options' => 'nosniff']);
+    }
+
     public function retention(Request $request): JsonResponse
     {
         $d = $request->validate(['retention_days' => ['required', 'integer', 'between:1,365']]);

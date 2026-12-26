@@ -27,6 +27,28 @@ const ok = (c, m) => { console.log((c ? 'OK   ' : 'ÉCHEC') + ' ' + m); if (!c) 
   ok(await p.locator('.js-detbox').first().locator('.js-det-sens').inputValue() === '8', 'sensibilité 8 conservée après rechargement');
   await p.locator('.js-rec').first().selectOption('continuous'); await p.waitForTimeout(1200); await p.reload();
   ok(await p.locator('.js-rec').first().inputValue() === 'continuous', 'mode d\'enregistrement conservé après rechargement');
+  // Éditeur de zones et de masques : dessin réel à la souris, enregistrement, persistance, envoi à nvr-core
+  await p.reload();
+  await p.locator('.js-zones').first().click();
+  await p.waitForSelector('#zoned:not([hidden])');
+  ok(await p.waitForFunction(() => { const i = document.getElementById('zimg'); return i.complete && i.naturalWidth > 0; }, null, { timeout: 20000 }).then(() => true).catch(() => false), 'éditeur : image actuelle de la caméra affichée');
+  const cvb = await p.locator('#zcv').boundingBox();
+  const drag = async (fx, fy, tx, ty) => { await p.mouse.move(cvb.x + cvb.width * fx, cvb.y + cvb.height * fy); await p.mouse.down(); await p.mouse.move(cvb.x + cvb.width * (fx + tx) / 2, cvb.y + cvb.height * (fy + ty) / 2); await p.mouse.move(cvb.x + cvb.width * tx, cvb.y + cvb.height * ty); await p.mouse.up(); };
+  await drag(0.1, 0.1, 0.6, 0.7);
+  await p.click('#zmodemask'); await drag(0.65, 0.5, 0.95, 0.95); await drag(0.01, 0.01, 0.015, 0.015);        // le deuxième trait est trop petit : ignoré
+  const st = await p.evaluate(() => window.NvrZones.state);
+  ok(st.zones.length === 1 && st.masks.length === 1 && Math.abs(st.zones[0][0] - 0.1) < 0.01 && Math.abs(st.zones[0][2] - 0.5) < 0.01, 'rectangles dessinés : 1 zone, 1 masque, trait minuscule ignoré ' + JSON.stringify(st));
+  ok((await p.textContent('#zcount')).includes('seules les zones sont analysées'), 'le compteur explique l\'effet des zones');
+  await p.click('#zundo'); ok((await p.evaluate(() => window.NvrZones.state.masks.length)) === 0, 'annuler le dernier masque');
+  await p.click('#zmodemask'); await drag(0.65, 0.5, 0.95, 0.95);
+  await p.click('#zsave'); await p.waitForSelector('#zoned', { state: 'hidden', timeout: 5000 });
+  await p.reload();
+  const saved = await p.evaluate(() => ({ z: JSON.parse(document.querySelector('.js-detbox').dataset.zones), m: JSON.parse(document.querySelector('.js-detbox').dataset.masks) }));
+  ok(saved.z.length === 1 && saved.m.length === 1 && Math.abs(saved.m[0][0] - 0.65) < 0.01, 'zones et masques conservés après rechargement : ' + JSON.stringify(saved));
+  await p.locator('.js-zones').first().click(); await p.waitForSelector('#zoned:not([hidden])');
+  ok((await p.evaluate(() => window.NvrZones.state.zones.length)) === 1, 'ré-ouverture : les rectangles enregistrés sont rechargés');
+  await p.click('#zclear'); await p.click('#zsave'); await p.waitForSelector('#zoned', { state: 'hidden', timeout: 5000 }); await p.reload();
+  ok((await p.evaluate(() => JSON.parse(document.querySelector('.js-detbox').dataset.zones).length)) === 0, 'tout effacer puis enregistrer : plus aucune zone');
   const h = await p.evaluate(() => fetch(document.querySelector('script[src*="cameras.js"]').src).then((r) => ({ s: r.status, cc: r.headers.get('cache-control'), hsts: r.headers.get('strict-transport-security'), csp: !!r.headers.get('content-security-policy'), ct: r.headers.get('content-type'), etag: !!r.headers.get('etag') })));
   ok(h.s === 200 && /no-cache|max-age=0|no-store/.test(h.cc || '') && h.hsts && h.csp && /javascript/.test(h.ct) && h.etag, 'script revalidé à chaque fois, sans perdre HSTS/CSP : ' + JSON.stringify(h));
   ok(await p.evaluate(() => document.querySelector('script[src*="cameras.js"]').getAttribute('src').includes('?v=')), 'adresse du script versionnée');

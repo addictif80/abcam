@@ -61,7 +61,22 @@
         .pbwrap{position:relative;background:#000;border-radius:.5rem;overflow:hidden;aspect-ratio:16/9}
         .pbvideo{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#000}
         .pbmsg{position:absolute;inset:auto 0 .5rem 0;text-align:center;color:#ffd37a;text-shadow:0 0 4px #000;pointer-events:none}
-        .tl{width:100%;height:72px;margin-top:.5rem;border-radius:.4rem;background:#111a;touch-action:none;display:block}
+        .tl{width:100%;height:72px;margin-top:.5rem;border-radius:.4rem;background:#111a;touch-action:none;display:block;cursor:crosshair}
+        .pbgrid{display:grid;gap:.4rem;grid-template-columns:repeat(auto-fit,minmax(min(100%,22rem),1fr))}
+        .lane .lanelabel{position:absolute;top:.3rem;left:.4rem;z-index:2;font-size:.75rem;padding:.1rem .45rem;border-radius:.6rem;background:#000a;pointer-events:none}
+        .lane.nodata .pbvideo{opacity:.25}
+        .lane .lanemsg{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:#ffd37a;text-shadow:0 0 4px #000;pointer-events:none;text-align:center;padding:1rem}
+        .chips{display:flex;gap:.3rem;flex-wrap:wrap;margin-bottom:.5rem}
+        .chip{width:auto;margin:0;padding:.3rem .7rem;border-radius:1rem;font-size:.85rem;background:transparent;border:1px solid var(--line);color:inherit}
+        .chip[aria-pressed=true]{background:#1f3a5c;border-color:#2f7dd1}
+        .tlwrap{position:relative}
+        .tlpop{position:absolute;bottom:100%;z-index:5;background:#000d;border:1px solid var(--line);border-radius:.4rem;padding:.2rem;pointer-events:none;font-size:.72rem;text-align:center}
+        .tlpop img{display:block;width:160px;height:auto;min-height:40px;background:#222}
+        .evsel{display:flex;gap:.6rem;align-items:center;margin-top:.5rem;padding:.4rem;border:1px solid var(--line);border-radius:.5rem;background:var(--card)}
+        .evsel img{width:6.5rem;aspect-ratio:16/9;object-fit:cover;border-radius:.3rem;background:#222}
+        .actions{margin-top:.6rem;padding:.5rem;border:1px solid var(--line);border-radius:.5rem}
+        .actions .row{margin:.25rem 0;gap:.3rem;align-items:center}
+        .actions input[type=text]{flex:1 1 8rem;width:auto;padding:.4rem}
         .pbctl{margin-top:.5rem;gap:.3rem}.pbctl>*{flex:0 1 auto}.pbctl select{width:auto;padding:.4rem}
         .gallery{display:grid;grid-template-columns:repeat(auto-fill,minmax(9.5rem,1fr));gap:.5rem}
         .evcard{position:relative;background:var(--card);border:1px solid var(--line);border-radius:.5rem;overflow:hidden;cursor:pointer}
