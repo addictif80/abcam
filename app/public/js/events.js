@@ -29,7 +29,7 @@
   function card(e) {
     const el = document.createElement('div'); el.className = 'evcard'; el.dataset.id = e.id; el.tabIndex = 0;
     let img;
-    if (e.has_thumb) { img = document.createElement('img'); img.src = '/evenements/' + e.id + '/vignette'; img.loading = 'lazy'; img.alt = ''; } else { img = document.createElement('div'); img.className = 'noimg'; }
+    if (e.has_thumb) { img = document.createElement('img'); img.src = '/evenements/' + e.id + '/vignette'; img.loading = 'lazy'; img.alt = ''; } else { img = document.createElement('div'); img.className = 'noimg'; img.textContent = 'pas d\'image'; img.style.cssText = 'display:flex;align-items:center;justify-content:center;color:#9fb0c0;font-size:.75rem'; }
     const cap = document.createElement('div'); cap.className = 'cap';
     const b = document.createElement('b'); b.textContent = (TYPES[e.type] || ['', e.type])[0] + ' ' + e.camera;
     const t = document.createElement('span'); t.textContent = dt.format(new Date(e.start));
@@ -56,7 +56,8 @@
     const e = await get('/evenements/' + id + '?' + q); if (!e) return;
     current = e; $('detail').hidden = false;
     $('evclip').hidden = true; $('evclip').pause(); $('evclip').removeAttribute('src'); $('evimgbox').hidden = false;
-    const img = $('evimg'); img.src = e.has_image ? '/evenements/' + e.id + '/image' : ''; img.alt = 'Image : ' + e.camera;
+    const img = $('evimg'); img.alt = 'Image : ' + e.camera;
+    if (e.has_image) { img.src = '/evenements/' + e.id + '/image'; img.hidden = false; $('evnoimg').hidden = true; } else { img.removeAttribute('src'); img.hidden = true; $('evnoimg').hidden = false; }   // jamais d'icône d'image cassée
     const box = $('evbox');
     if (e.bbox) { const [x, y, w, h] = e.bbox; const r = $('evrect'); r.setAttribute('x', x); r.setAttribute('y', y); r.setAttribute('width', w); r.setAttribute('height', h); box.removeAttribute('hidden'); } else box.setAttribute('hidden', ''); // SVG : pas de propriété « hidden », seulement l'attribut
     const dur = e.end ? Math.max(1, Math.round((Date.parse(e.end) - Date.parse(e.start)) / 1000)) + ' s' : 'en cours';

@@ -264,7 +264,7 @@ class Service:
             if method == "GET" and path == "/health":
                 return self.health()
             if method == "GET" and path == "/rec/status":
-                return 200, ({**self.rec.status(), "detection": self.motion.status()} if self.rec else {"error": "enregistrement non configuré (NVR_DB)"})
+                return 200, ({**self.rec.status(), "detection": self.motion.status(), "events": {**self.events.stats, "last_error": self.events.last_error}} if self.rec else {"error": "enregistrement non configuré (NVR_DB)"})
             if method == "POST" and path == "/scan":
                 return self.scan_start(body)
             if method == "GET" and path.startswith("/scan/"):

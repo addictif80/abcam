@@ -36,6 +36,8 @@ class EventManager:
         self.cfgs: dict[int, tuple[DetectCfg, int, int]] = {}     # caméra -> (détection, pré-roll, post-roll)
         self.lock = threading.Lock()
         self.on_event = None                      # rappel(event_id, camera_id) : notifications (phase 4), mise en évidence
+        self.last_error: str | None = None        # dernier problème d'image/clip (visible dans /rec/status)
+        self.stats = {"images": 0, "images_from_clip": 0, "clips": 0, "image_failures": 0}
 
     def configure(self, cam: int, cfg: DetectCfg, pre_s: int, post_s: int) -> None:
         self.cfgs[cam] = (cfg, pre_s, post_s)
@@ -72,19 +74,40 @@ class EventManager:
 
     def _capture(self, cam: int, eid: int, at: float) -> None:
         if not volume_ready(str(self.root), self.require_mount):
+            self.last_error = "volume vidéo absent : aucune image d'événement"
+            log.warning("événement %s : %s", eid, self.last_error)
             return
         try:
             jpg = self.grab(cam)
             if not jpg or jpg[:2] != b"\xff\xd8":
+                self.stats["image_failures"] += 1
+                self.last_error = f"caméra {cam} : go2rtc n'a pas fourni d'image (secours : image extraite du clip)"
+                log.warning("événement %s : %s", eid, self.last_error)
                 return
             started = datetime.fromtimestamp(at, timezone.utc)
-            img, thumb = self._paths(cam, eid, started, ".jpg"), self._paths(cam, eid, started, "_t.jpg")
-            (self.root / "ev" / f"cam{cam}").mkdir(parents=True, exist_ok=True)
-            (self.root / img).write_bytes(jpg)
-            ok_thumb = _run([self.ffmpeg, "-hide_banner", "-loglevel", "error", "-y", "-i", str(self.root / img), "-vf", "scale=320:-2", "-q:v", "5", str(self.root / thumb)], 20)
-            self.db.execute("UPDATE events SET image_path = ?, thumb_path = ? WHERE id = ?", (img, thumb if ok_thumb else None, eid))
+            self._store_image(cam, eid, started, jpg)
+            self.stats["images"] += 1
         except Exception:  # noqa: BLE001 — un échec d'image n'annule jamais l'événement
+            self.stats["image_failures"] += 1
+            self.last_error = f"image de l'événement {eid} : erreur inattendue (voir le journal)"
             log.exception("image d'événement %s", eid)
+
+    def _store_image(self, cam: int, eid: int, started: datetime, jpg: bytes | None = None, from_file: Path | None = None) -> bool:
+        """Écrit l'image (octets JPEG, ou extraite d'un fichier vidéo) + la vignette, puis met la ligne à jour."""
+        img, thumb = self._paths(cam, eid, started, ".jpg"), self._paths(cam, eid, started, "_t.jpg")
+        (self.root / "ev" / f"cam{cam}").mkdir(parents=True, exist_ok=True)
+        if jpg is not None:
+            (self.root / img).write_bytes(jpg)
+        elif from_file is not None:
+            if not _run([self.ffmpeg, "-hide_banner", "-loglevel", "error", "-y", "-i", str(from_file), "-frames:v", "1", "-q:v", "2", str(self.root / img)], 30):
+                return False
+        else:
+            return False
+        if not (self.root / img).is_file() or (self.root / img).stat().st_size == 0:
+            return False
+        ok_thumb = _run([self.ffmpeg, "-hide_banner", "-loglevel", "error", "-y", "-i", str(self.root / img), "-vf", "scale=320:-2", "-q:v", "5", str(self.root / thumb)], 20)
+        self.db.execute("UPDATE events SET image_path = ?, thumb_path = ? WHERE id = ?", (img, thumb if ok_thumb else None, eid))
+        return True
 
     # --- clip -------------------------------------------------------------------------------------------------------------
     def _clip(self, cam: int, eid: int, pre: int, post: int) -> None:
@@ -117,6 +140,15 @@ class EventManager:
             Path(lst.name).unlink(missing_ok=True)
             if ok and (self.root / out).exists() and (self.root / out).stat().st_size > 0:
                 self.db.execute("UPDATE events SET clip_path = ? WHERE id = ?", (out, eid))
+                self.stats["clips"] += 1
+                # Secours : pas d'image prise à la détection → on l'extrait du clip (fichier local, sans go2rtc), à l'instant du début de l'événement
+                if not self.db.one("SELECT image_path FROM events WHERE id = ?", (eid,))["image_path"]:
+                    clip_start = max(0.0, (start - w0).total_seconds())
+                    tmp = self.root / "ev" / f"cam{cam}" / f".tmp_{eid}.jpg"
+                    if _run([self.ffmpeg, "-hide_banner", "-loglevel", "error", "-y", "-ss", f"{clip_start + 0.3:.2f}", "-i", str(self.root / out), "-frames:v", "1", "-q:v", "2", str(tmp)], 30) and tmp.is_file() and tmp.stat().st_size > 0:
+                        if self._store_image(cam, eid, start, jpg=tmp.read_bytes()):
+                            self.stats["images_from_clip"] += 1
+                    tmp.unlink(missing_ok=True)
             else:
                 (self.root / out).unlink(missing_ok=True)
         except Exception:  # noqa: BLE001

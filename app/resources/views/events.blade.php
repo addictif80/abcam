@@ -23,7 +23,7 @@
 
     <div id="detail" class="full" hidden>
         <div class="evmedia">
-            <div class="evimg" id="evimgbox"><img id="evimg" alt="Image de l'événement"><svg id="evbox" class="evbox" viewBox="0 0 1 1" preserveAspectRatio="none" hidden><rect id="evrect" fill="none" stroke="#ffb020" stroke-width="0.006" vector-effect="non-scaling-stroke"/></svg></div>
+            <div class="evimg" id="evimgbox"><p id="evnoimg" class="muted" style="padding:2rem;text-align:center" hidden>Image indisponible pour cet événement.<br>Le clip, s'il existe, reste lisible.</p><img id="evimg" alt="Image de l'événement"><svg id="evbox" class="evbox" viewBox="0 0 1 1" preserveAspectRatio="none" hidden><rect id="evrect" fill="none" stroke="#ffb020" stroke-width="0.006" vector-effect="non-scaling-stroke"/></svg></div>
             <video id="evclip" controls playsinline muted hidden></video>
         </div>
         <div class="fullbar" style="flex-wrap:wrap;gap:.4rem">

@@ -139,3 +139,18 @@ def test_volume_absent_evenement_enregistre_sans_fichier(db, tmp_path, motion_st
         assert not (root / "ev").exists()
     finally:
         stop_all(motion, rec, ring)
+
+
+def test_image_de_secours_extraite_du_clip_quand_go2rtc_ne_donne_rien(db, tmp_path, motion_stack):
+    """La capture à la détection échoue (go2rtc muet) : l'événement doit quand même avoir image + vignette, extraites du clip."""
+    root, ev, motion, rec, ring = build(db, tmp_path, motion_stack, continuous=True)
+    ev.grab = lambda cam: None
+    try:
+        assert wait(lambda: db.one("SELECT id FROM events WHERE ended_at IS NOT NULL AND clip_path IS NOT NULL AND image_path IS NOT NULL"), 100), \
+            "pas d'image de secours : " + dump(db, motion, rec, ring) + json.dumps({**ev.stats, "err": ev.last_error})
+        e = db.one("SELECT * FROM events WHERE image_path IS NOT NULL ORDER BY id LIMIT 1")
+        assert ev.stats["image_failures"] >= 1 and ev.stats["images_from_clip"] >= 1 and "secours" in (ev.last_error or "")
+        img, thumb = root / e["image_path"], root / e["thumb_path"]
+        assert img.read_bytes()[:2] == b"\xff\xd8" and probe(img)[2] == 1280 and probe(thumb)[2] == 320
+    finally:
+        stop_all(motion, rec, ring)

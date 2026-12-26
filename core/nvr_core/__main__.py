@@ -46,6 +46,8 @@ def serve(service: Service | None = None, socket_path: str | None = None, patrol
 
 
 def main() -> int:
+    import logging
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s : %(message)s")   # visible dans « journalctl -u nvr-core »
     ap = argparse.ArgumentParser()
     ap.add_argument("--init-go2rtc", metavar="FICHIER")
     ap.add_argument("--go2rtc-socket", default="/run/nvr/go2rtc.sock")
