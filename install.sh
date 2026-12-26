@@ -224,10 +224,10 @@ mv /var/lib/nvr/go2rtc/go2rtc.json.new /var/lib/nvr/go2rtc/go2rtc.json
 rm -f /var/lib/nvr/go2rtc/go2rtc.yaml   # ancien format
 for f in "$SRC"/deploy/systemd/*; do install -m 0644 "$f" /etc/systemd/system/; done
 systemctl daemon-reload
-systemctl enable --now go2rtc nvr-core nvr-queue nvr-scheduler.timer nvr-apply.path >/dev/null
+systemctl enable --now go2rtc nvr-core nvr-queue nvr-notifier nvr-scheduler.timer nvr-apply.path >/dev/null
 [ "$GO2RTC_CHANGED" = 0 ] || systemctl restart go2rtc
 # Le code Python/PHP vient d'être mis à jour : les services déjà lancés gardent l'ancien en mémoire, on les relance.
-systemctl restart nvr-core nvr-queue
+systemctl restart nvr-core nvr-queue nvr-notifier
 
 # --- Pare-feu, fail2ban -----------------------------------------------------------------
 log "nftables / fail2ban"

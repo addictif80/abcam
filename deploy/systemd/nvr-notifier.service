@@ -1,0 +1,30 @@
+[Unit]
+Description=NVR notifications push (événements détectés → notifications, planning Maison / Absent)
+After=mariadb.service nvr-core.service
+
+[Service]
+Restart=always
+RestartSec=3
+Type=simple
+User=nvr-web
+Group=nvr-web
+SupplementaryGroups=nvr-secrets
+WorkingDirectory=/opt/nvr/app
+ExecStart=/usr/bin/php artisan nvr:notifier --max-time=3600
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+ReadWritePaths=/opt/nvr/app/storage /opt/nvr/app/bootstrap/cache
+MemoryDenyWriteExecute=no
+
+[Install]
+WantedBy=multi-user.target

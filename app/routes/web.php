@@ -27,9 +27,30 @@ Route::middleware([EnsureInstalled::class])->group(function () {
     Route::get('/connexion/code', [AuthController::class, 'showCode']);
     Route::post('/connexion/code', [AuthController::class, 'verifyCode'])->middleware('throttle:30,1,login-code:');
 
+    // Notifications : clé publique et renouvellement (service worker, sans session) ; le reste exige une session.
+    Route::get('/push/cle', [\App\Http\Controllers\PushController::class, 'key'])->middleware('throttle:60,1,push-key:');
+    Route::post('/push/renouveler', [\App\Http\Controllers\PushController::class, 'renew'])->middleware('throttle:10,1,push-renew:');
+    // Image d'une notification : URL signée (relative, 5 minutes), sans session.
+    Route::get('/notif/image/{event}', [\App\Http\Controllers\NotifImageController::class, 'show'])->whereNumber('event')->name('notif.image')->middleware(['signed:relative', 'throttle:120,1,notif-image:']);
     Route::post('/connexion/renvoyer', [AuthController::class, 'resend'])->middleware('throttle:10,1,login-resend:');
 
     Route::middleware([RequireAuth::class])->group(function () {
+        Route::get('/mode', [\App\Http\Controllers\HouseModeController::class, 'show'])->middleware('throttle:120,1,house-show:');
+        Route::post('/mode', [\App\Http\Controllers\HouseModeController::class, 'set'])->middleware(['role:admin,user', 'throttle:20,1,house-set:']);
+        Route::middleware('role:admin')->prefix('modes')->controller(\App\Http\Controllers\HouseModeController::class)->group(function () {
+            Route::get('/', 'page');
+            Route::post('/planning', 'savePlanning')->middleware('throttle:20,1,house-plan:');
+            Route::post('/cameras/{camera}', 'saveCamera')->whereNumber('camera')->middleware('throttle:30,1,house-cam:');
+        });
+        Route::prefix('push')->controller(\App\Http\Controllers\PushController::class)->group(function () {
+            Route::post('/abonnement', 'subscribe')->middleware('throttle:20,1,push-sub:');
+            Route::post('/desabonnement', 'unsubscribe')->middleware('throttle:20,1,push-unsub:');
+            Route::post('/appareils/{device}/retirer', 'removeDevice')->whereNumber('device')->middleware('throttle:30,1,push-dev:');
+            Route::post('/test', 'test')->middleware('throttle:5,1,push-test:');
+        });
+        Route::get('/notifications', [\App\Http\Controllers\NotificationController::class, 'page']);
+        Route::post('/notifications/reglages', [\App\Http\Controllers\NotificationController::class, 'save'])->middleware('throttle:30,1,notif-save:');
+        Route::post('/notifications/pause', [\App\Http\Controllers\NotificationController::class, 'pause'])->middleware('throttle:30,1,notif-pause:');
         Route::get('/compte', [\App\Http\Controllers\AccountController::class, 'show']);
         Route::post('/compte/codes', [\App\Http\Controllers\AccountController::class, 'regenerateCodes'])->middleware('throttle:5,1,account-codes:');
         Route::post('/compte/appareils/autres/retirer', [\App\Http\Controllers\AccountController::class, 'revokeOthers'])->middleware('throttle:10,1,account-dev-all:');

@@ -40,6 +40,10 @@ class RequireAuth
             }
         }
         if (! $user) {
+            if ($request->isMethod('GET') && ! $request->expectsJson()) {
+                $request->session()->put('url.intended', $request->getRequestUri());          // un lien de notification doit mener à l'événement après la connexion
+            }
+
             return $request->expectsJson() ? response()->json(['error' => 'unauthenticated'], 401) : redirect('/connexion');
         }
 

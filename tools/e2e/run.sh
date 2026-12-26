@@ -6,7 +6,7 @@ R="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 : "${NVR_GO2RTC_BIN:?}"; : "${NVR_PY:?}"
 W="$(mktemp -d)"; export W
 FPM_BIN="$(ls /usr/sbin/php-fpm* | head -1)"
-cleanup() { [ -f "$W/core.pid" ] && kill "$(cat "$W/core.pid")" 2>/dev/null || true; ip addr del 192.168.77.5/32 dev lo 2>/dev/null || true; ip addr del 192.168.77.6/32 dev lo 2>/dev/null || true; nginx -s stop -c "$W/nginx.conf" >/dev/null 2>&1 || true; [ -f "$W/fpm.pid" ] && kill "$(cat "$W/fpm.pid")" 2>/dev/null || true; kill $(jobs -p) 2>/dev/null || true; pkill -f "$W/" 2>/dev/null || true; }
+cleanup() { for f in queue notifier; do [ -f "$W/$f.pid" ] && kill "$(cat "$W/$f.pid")" 2>/dev/null || true; done; pkill -f "$W/push" 2>/dev/null || true; [ -f "$W/core.pid" ] && kill "$(cat "$W/core.pid")" 2>/dev/null || true; ip addr del 192.168.77.5/32 dev lo 2>/dev/null || true; ip addr del 192.168.77.6/32 dev lo 2>/dev/null || true; nginx -s stop -c "$W/nginx.conf" >/dev/null 2>&1 || true; [ -f "$W/fpm.pid" ] && kill "$(cat "$W/fpm.pid")" 2>/dev/null || true; kill $(jobs -p) 2>/dev/null || true; pkill -f "$W/" 2>/dev/null || true; }
 trap cleanup EXIT
 mkdir -p "$W/keys" "$W/tls" "$W/vol/rec" /run/php
 echo x > "$W/vol/.nvr-volume"
@@ -16,6 +16,7 @@ echo '{"scan_subnets": ["192.168.77.0/24"]}' > "$W/runtime.json"
 
 # Application (SQLite, sessions fichiers)
 cd "$R/app"
+if [ "${E2E_PUSH:-0}" = "1" ]; then export NVR_NOTIFY_WINDOW=120 NVR_PUSH_EXTRA_HOSTS=push.test.local NVR_PUSH_VERIFY_TLS=0 no_proxy="push.test.local,${no_proxy:-}" NO_PROXY="push.test.local,${NO_PROXY:-}"; fi
 export NVR_LDAP_RECHECK=${NVR_LDAP_RECHECK:-120} DB_CONNECTION=sqlite DB_DATABASE="$W/db.sqlite" SESSION_DRIVER=file CACHE_STORE=file APP_ENV=local NVR_KEY_DIR="$W/keys" NVR_CORE_SOCKET="$W/core.sock"
 touch "$W/db.sqlite"; php artisan migrate --force -q
 php -r 'require "vendor/autoload.php"; $app=require "bootstrap/app.php"; $app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();
@@ -64,6 +65,12 @@ user root; pid $W/n.pid; error_log $W/err.log; events{}
 http { include /etc/nginx/mime.types; access_log off; client_body_temp_path $W/t1; proxy_temp_path $W/t2; fastcgi_temp_path $W/t3; uwsgi_temp_path $W/t4; scgi_temp_path $W/t5; include $W/site.conf; }
 EOC
 nginx -c "$W/nginx.conf"; sleep 1
+if [ "${E2E_PUSH:-0}" = "1" ]; then   # service de notification simulé + file d'attente + service de notifications (voir tools/push)
+  (setsid python3 "$R/tools/push/fake_push.py" --dir "$W/push" --port 8443 >"$W/push.log" 2>&1 &)
+  for _ in $(seq 50); do [ -f "$W/push/ready" ] && break; sleep 0.2; done
+  (cd "$R/app" && setsid php artisan queue:work --sleep=1 --tries=3 >"$W/queue.log" 2>&1 & echo $! > "$W/queue.pid")
+  (cd "$R/app" && setsid php artisan nvr:notifier --max-time=900 >"$W/notifier.log" 2>&1 & echo $! > "$W/notifier.pid")
+fi
 if [ "${E2E_AUTH:-0}" = "1" ]; then   # annuaire LDAP réel + SMTP réel de test (voir tools/ldap, tools/smtp)
   "$R/tools/ldap/slapd.sh" start "$W/ldap" >/dev/null
   (setsid "$NVR_PY" "$R/tools/smtp/fake_smtp.py" --dir "$W/smtp" >"$W/smtp.log" 2>&1 &)

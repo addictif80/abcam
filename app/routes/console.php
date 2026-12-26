@@ -5,3 +5,5 @@ use Illuminate\Support\Facades\Schedule;
 Schedule::command('nvr:sync-cameras')->everyMinute()->withoutOverlapping(5);
 // Pas de ->runInBackground() : le planificateur tourne dans un service systemd « oneshot » dont tous les processus restants sont tués
 // à la fin du service, ce qui interrompait la synchronisation avant qu'elle n'aboutisse.
+Schedule::command('nvr:house-mode')->everyMinute()->withoutOverlapping(5);               // filet de sécurité : le service nvr-notifier suit aussi le planning
+Schedule::command('nvr:push-cleanup')->dailyAt('04:10');

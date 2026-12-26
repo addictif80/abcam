@@ -6,6 +6,14 @@
     <meta name="robots" content="noindex">
     <meta name="csrf-token" content="{{ csrf_token() }}">
     <meta name="color-scheme" content="dark">
+    <meta name="theme-color" content="#0e1217">
+    <link rel="manifest" href="/manifest.webmanifest">
+    <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png">
+    <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-title" content="NVR">
+    <script src="{{ \App\Support\Assets::js('pwa.js') }}" defer></script>
     <title>@yield('title', 'NVR')</title>
     <style>
         :root{--bg:#0e1217;--card:#18202a;--line:#2b3744;--txt:#e8edf2;--mut:#9fb0c0;--acc:#2f7dd1;--err:#ff8a8a}
@@ -103,7 +111,7 @@
         header.bar form{margin:0}
     </style>
 </head>
-<body>
+<body data-auth="{{ auth()->check() ? 1 : 0 }}">
 @yield('bar')
 <main>@yield('content')</main>
 @stack('scripts')

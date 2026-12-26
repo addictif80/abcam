@@ -3,7 +3,7 @@
 @section('bar')
 <header class="bar">
     <a href="/" class="muted">← Direct</a><strong>Relecture</strong>
-    <span><a class="muted" href="/evenements">Événements</a> · @if(auth()->user()->isAdmin())<a class="muted" href="/cameras">Caméras</a> · <a class="muted" href="/utilisateurs">Utilisateurs</a> · @endif @if(auth()->user()->isSuperAdmin())<a class="muted" href="/admin/acces">Accès</a> · @endif <a class="muted" href="/compte">Compte</a> · 
+    <span><a class="muted" href="/evenements">Événements</a> · @if(auth()->user()->isAdmin())<a class="muted" href="/cameras">Caméras</a> · <a class="muted" href="/utilisateurs">Utilisateurs</a> · <a class="muted" href="/modes">Modes</a> · @endif @if(auth()->user()->isSuperAdmin())<a class="muted" href="/admin/acces">Accès</a> · @endif <a class="muted" href="/notifications">Notifications</a> · <a class="muted" href="/compte">Compte</a> · 
     <form method="post" action="/deconnexion" style="display:inline">@csrf<button class="link">Quitter</button></form></span>
 </header>
 @endsection

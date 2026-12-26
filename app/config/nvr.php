@@ -21,6 +21,10 @@ return [
     // Fuseau des plages horaires (patrouilles, plannings) : heure LOCALE ; tout le reste est stocké en UTC.
     // Relecture des groupes LDAP d'une session (secondes) : l'accès retiré dans l'annuaire coupe la session au plus tard à la requête suivante.
     'ldap_recheck' => max(5, min(300, (int) env('NVR_LDAP_RECHECK', 120))),
+    // Essais seulement : hôtes supplémentaires acceptés comme service de notification, et vérification TLS du service (jamais désactivée en production).
+    'push_extra_hosts' => env('NVR_PUSH_EXTRA_HOSTS', ''),
+    'push_verify_tls' => env('NVR_PUSH_VERIFY_TLS', true),
+    'notify_window' => (int) env('NVR_NOTIFY_WINDOW', 60),             // fenêtre anti-rafale des notifications (secondes)
     'timezone' => env('NVR_TIMEZONE', 'Europe/Paris'),
 
     // Socket du service nvr-core (Python).

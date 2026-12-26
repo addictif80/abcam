@@ -91,3 +91,19 @@ class FakeMailer extends MailSender
         return $last && preg_match('/\b(\d{6})\b/', $last['body'], $m) ? $m[1] : null;
     }
 }
+
+/** Service de notification simulé : garde les envois et répond selon le script. */
+class FakePushGateway implements \App\Support\Push\PushGateway
+{
+    public array $sent = [];
+
+    /** @var list<\App\Support\Push\PushResult> réponses successives (vide = succès) */
+    public array $script = [];
+
+    public function send(array $sub, string $payload, int $ttl, string $topic): \App\Support\Push\PushResult
+    {
+        $this->sent[] = ['sub' => $sub, 'payload' => json_decode($payload, true), 'ttl' => $ttl, 'topic' => $topic];
+
+        return array_shift($this->script) ?? new \App\Support\Push\PushResult(true, 201, false);
+    }
+}
