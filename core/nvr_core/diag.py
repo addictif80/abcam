@@ -38,18 +38,34 @@ def main() -> int:
         show(title, cl)
     if light:
         print("--- Protocole Tapo (lecture seule) ---")
+        t = None
         try:
             from pytapo import Tapo
-            t = Tapo(ip, user, pwd, redactConfidentialInformation=True, printWarnInformation=False)
         except Exception as e:  # noqa: BLE001
-            print(f"✘ connexion Tapo impossible : {type(e).__name__} : {str(e)[:200].replace(pwd, '***')}")
-        else:
+            print(f"✘ bibliothèque pytapo absente : {type(e).__name__}")
+            Tapo = None
+        if Tapo:
+            def attempt(label, u, p, cloud=""):
+                try:
+                    return Tapo(ip, u, p, cloudPassword=cloud, redactConfidentialInformation=True, printWarnInformation=False)
+                except Exception as e:  # noqa: BLE001
+                    print(f"✘ {label} : {type(e).__name__} : {str(e)[:160].replace(p, '***').replace(cloud or '\0', '***')}")
+                    return None
+            t = attempt(f"connexion avec le compte caméra « {user} »", user, pwd)
+            if t is None:
+                print("   Certains micrologiciels exigent le compte « admin » avec le mot de passe de votre compte TP-Link (cloud), y compris pour le pilotage local.")
+                cloud = getpass.getpass("   Mot de passe du compte TP-Link (laisser vide pour ignorer ; jamais affiché ni enregistré) : ")
+                if cloud:
+                    t = attempt("connexion « admin » + mot de passe TP-Link", "admin", cloud, cloud)
+                    if t is not None:
+                        print("✔ connexion réussie avec « admin » + mot de passe TP-Link : c'est ce mode qu'il faudra pour la lumière")
+        if t is not None:
             for title, fn in (("lumière blanche (état forcé)", lambda: t.getForceWhitelampState()), ("projecteur (capacité)", lambda: t.getFloodlightCapability()),
                               ("veilleuse (état)", lambda: t.getNightlightStatus()), ("alarme / sirène (configuration)", lambda: t.getAlarmConfig()), ("lumière : configuration", lambda: t.getWhitelampConfig())):
                 try:
                     print(f"✔ {title} : {str(fn())[:400]}")
                 except Exception as e:  # noqa: BLE001
-                    print(f"✘ {title} : {type(e).__name__} : {str(e)[:160].replace(pwd, '***')}")
+                    print(f"✘ {title} : {type(e).__name__} : {str(e)[:160]}")
     if move:
         if input("La caméra va bouger brièvement (0,5 s vers la droite puis arrêt). Continuer ? [o/N] ").strip().lower() != "o":
             return 0
