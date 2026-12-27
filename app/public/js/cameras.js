@@ -26,6 +26,12 @@
     if (r.status !== 200) document.querySelector('.js-rec[data-id="' + id + '"]').value = document.querySelector('.js-rec[data-id="' + id + '"]').dataset.saved || 'off';
     else document.querySelector('.js-rec[data-id="' + id + '"]').dataset.saved = mode;
   };
+  document.querySelectorAll('.js-light').forEach((e) => e.addEventListener('change', async () => {
+    const msg = document.querySelector('.js-recmsg[data-id="' + e.dataset.id + '"]'); msg.textContent = '…';
+    if (e.checked && !confirm('Activer le pilotage Tapo de la lumière et de la sirène pour cette caméra ?\n\nLe panneau se connectera à la caméra avec le compte caméra. Des identifiants refusés peuvent la faire suspendre quelques dizaines de minutes : lancez d\'abord le diagnostic (docs/LUMIERE.md).')) { e.checked = false; msg.textContent = ''; return; }
+    const r = await api('POST', '/light/' + e.dataset.id + '/reglage', { enabled: e.checked });
+    msg.textContent = r.status === 200 ? (e.checked ? 'lumière activée' : 'lumière désactivée') : 'refusé'; if (r.status !== 200) e.checked = !e.checked;
+  }));
   document.querySelectorAll('.js-rec, .js-audio').forEach((e) => e.addEventListener('change', () => recSave(e.dataset.id)));
   document.querySelectorAll('.js-detbox').forEach((box) => {
     const save = async () => {

@@ -16,6 +16,7 @@ beforeEach(function () {
     $mk = fn ($l, $role) => User::create(['login' => $l, 'name' => $l, 'role' => $role, 'password' => 'un-mot-de-passe-long']);
     $this->admin = $mk('adm', 'admin'); $this->user = $mk('usr', 'user'); $this->viewer = $mk('vue', 'viewer'); $this->none = $mk('nul', 'user');
     $this->cam = Camera::create(['name' => 'Portail', 'ip' => '192.168.1.21', 'credentials' => 'x']);
+    $this->cam->setCredentials('c', 'p');
     $grant = fn ($u, $ptz) => DB::table('camera_user')->insert(['camera_id' => $this->cam->id, 'user_id' => $u->id, 'can_view' => true, 'can_ptz' => $ptz, 'can_export' => false]);
     $grant($this->user, true); $grant($this->viewer, true);                                  // un « viewer » a beau avoir la case cochée : jamais de pilotage
     $this->as = fn ($u) => test()->actingAs($u)->withSession(['auth.at' => now()->timestamp, 'auth.fresh_at' => now()->timestamp]);
@@ -86,4 +87,28 @@ it('direct : les commandes lumière et sirène existent dans la page, masquées 
     ($this->as)($this->user);
     $h = $this->get('/')->getContent();
     expect($h)->toContain('id="lightbox"')->and(preg_match('/id="lightbox"[^>]*hidden/', $h))->toBe(1)->and(preg_match('/id="siren"[^>]*hidden/', $h))->toBe(1)->and($h)->toContain('#i-light')->toContain('#i-siren');
+});
+
+it('activation par caméra : administrateurs seulement, désactivée par défaut, transmise au service, tracée', function () {
+    expect($this->cam->fresh()->light)->toBeNull();
+    ($this->as)($this->user);
+    $this->postJson("/light/{$this->id}/reglage", ['enabled' => true])->assertForbidden();
+    ($this->as)($this->admin);
+    $this->postJson("/light/{$this->id}/reglage", ['enabled' => 'oui'])->assertStatus(422);
+    $this->postJson("/light/{$this->id}/reglage", ['enabled' => true])->assertOk();
+    expect($this->cam->fresh()->light)->toBe(['enabled' => true]);
+    $sync = collect($this->core->calls)->last(fn ($c) => $c[1] === '/sync');
+    expect($sync[2]['cameras'][0]['light'])->toBe(['enabled' => true]);
+    $this->postJson("/light/{$this->id}/reglage", ['enabled' => false])->assertOk();
+    $sync = collect($this->core->calls)->last(fn ($c) => $c[1] === '/sync');
+    expect($sync[2]['cameras'][0]['light'])->toBe(['enabled' => false])->and(DB::table('audit_log')->where('action', 'light_setting')->count())->toBe(2);
+    $this->get('/cameras')->assertOk()->assertSee('Lumière et sirène (Tapo)');
+});
+
+it('messages : suspension et désactivation expliqués sans détail technique', function () {
+    ($this->as)($this->user);
+    foreach (['locked' => 'demi-heure', 'disabled' => 'pas activé'] as $code => $word) {
+        $this->core->replies['POST /light'] = [502, ['ok' => false, 'code' => $code]];
+        expect($this->postJson("/light/{$this->id}/lumiere", ['on' => true])->assertStatus(502)->json('message'))->toContain($word);
+    }
 });

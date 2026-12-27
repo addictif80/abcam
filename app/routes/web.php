@@ -96,6 +96,7 @@ Route::middleware([EnsureInstalled::class])->group(function () {
         Route::prefix('light')->controller(\App\Http\Controllers\LightController::class)->group(function () {
             Route::get('/{camera}/info', 'info')->whereNumber('camera')->middleware('throttle:60,1,light-info:');
             Route::post('/{camera}/lumiere', 'light')->whereNumber('camera')->middleware('throttle:30,1,light-set:');
+            Route::post('/{camera}/reglage', 'setup')->whereNumber('camera')->middleware(['role:admin', 'throttle:20,1,light-setup:']);
             Route::post('/{camera}/sirene', 'siren')->whereNumber('camera')->middleware('throttle:10,1,siren-set:');
         });
         Route::prefix('ptz')->controller(\App\Http\Controllers\PatrolController::class)->group(function () {

@@ -22,6 +22,8 @@ class LightController extends Controller
         'network' => 'Caméra injoignable pour le pilotage Tapo.',
         'timeout' => 'La caméra n\'a pas répondu à temps.',
         'failed' => 'La caméra a refusé la commande.',
+        'locked' => 'La caméra a suspendu temporairement l\'accès local après des identifiants refusés : patientez une demi-heure sans réessayer.',
+        'disabled' => 'Le pilotage de la lumière n\'est pas activé pour cette caméra (écran Caméras).',
     ];
 
     public function __construct(private readonly CoreClient $core)
@@ -73,5 +75,16 @@ class LightController extends Controller
         Audit::record($what.($d['on'] ? '_on' : '_off'), $me->id, $me->login, "caméra {$camera->id}".($d['on'] ? ' pour '.(int) ($r['off_in'] ?? 0).' s' : ''));
 
         return response()->json(['ok' => true, 'on' => (bool) $d['on'], 'off_in' => (int) ($r['off_in'] ?? 0)]);
+    }
+
+    /** Activation par caméra (administrateurs) : tant qu'elle est coupée, le panneau n'adresse AUCUNE requête Tapo à la caméra. */
+    public function setup(Request $request, Camera $camera): JsonResponse
+    {
+        $d = $request->validate(['enabled' => ['required', 'boolean']]);
+        $camera->forceFill(['light' => ['enabled' => (bool) $d['enabled']]])->save();
+        Audit::record('light_setting', $request->user()->id, $request->user()->login, "caméra {$camera->id} : ".($d['enabled'] ? 'activé' : 'désactivé'));
+        $sync = \App\Support\CameraSync::push($this->core);
+
+        return response()->json(['ok' => true, 'sync' => $sync['ok']]);
     }
 }

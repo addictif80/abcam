@@ -8,7 +8,7 @@ import pytest
 from nvr_core import light as lm
 from nvr_core.light import LightError, LightService
 
-CAM = {"ip": "192.168.1.21", "username": "cam", "password": "secret-cam"}
+CAM = {"ip": "192.168.1.21", "username": "cam", "password": "secret-cam", "light": {"enabled": True}}
 
 
 class FakeTapo:
@@ -190,7 +190,7 @@ def service(tmp_path, monkeypatch, **kw):
     s = Service(Config())
     t = FakeTapo(**kw)
     s.light = LightService(factory=lambda ip, u, p: t)
-    s.cams = {1: {"ip": "192.168.1.21", "username": "cam", "password": "secret-cam", "enabled": True}}
+    s.cams = {1: {"ip": "192.168.1.21", "username": "cam", "password": "secret-cam", "enabled": True, "light": {"enabled": True}}}
     return s, t
 
 
@@ -216,3 +216,73 @@ def test_api_erreurs_courtes(tmp_path, monkeypatch):
     s2, _ = service(tmp_path, monkeypatch, fail="Invalid authentication data with password secret-cam")
     code, r = s2.dispatch("GET", "/light/1/info", {})
     assert code == 200 and r["available"] is False and r["error"] == "auth" and "secret-cam" not in json.dumps(r)
+
+
+# ---- anti-blocage : les caméras Tapo suspendent l'accès local après quelques mauvais identifiants ----------------------------------------------------
+
+class Clock:
+    t = 1000.0
+
+    def __call__(self):
+        return self.t
+
+
+def counting(**kw):
+    t = FakeTapo(**kw)
+    calls = {"n": 0}
+
+    def factory(ip, u, p):
+        calls["n"] += 1
+        return t
+    clk = Clock()
+    return LightService(factory=factory, clock=clk), t, calls, clk
+
+
+def test_desactive_par_defaut_aucun_echange_avec_la_camera():
+    s, _, calls, _ = counting()
+    for cam in ({"ip": "192.168.1.21", "username": "c", "password": "p"}, {**CAM, "light": {"enabled": False}}, {**CAM, "light": None}):
+        r = s.info(1, cam)
+        assert r["available"] is False and r["error"] == "disabled"
+    with pytest.raises(LightError) as e:
+        s.set_light(1, {"ip": "x", "username": "c", "password": "p"}, True, 10)
+    assert e.value.code == "disabled" and calls["n"] == 0
+
+
+def test_identifiants_refuses_une_seule_tentative_puis_une_heure_de_pause():
+    s, _, calls, clk = counting(fail="Invalid authentication data")
+    s.info(1, CAM)
+    n = calls["n"]
+    assert n == 1                                                           # une seule connexion, pas une par sonde
+    for _ in range(20):                                                     # 20 ouvertures du plein écran en 30 minutes : aucune nouvelle tentative
+        clk.t += 90
+        assert s.info(1, CAM)["error"] == "auth"
+    assert calls["n"] == n
+    clk.t += 3600
+    s.info(1, CAM)
+    assert calls["n"] == n + 1                                              # au bout d'une heure seulement
+
+
+def test_suspension_annoncee_par_la_camera_pause_de_30_minutes_et_commandes_refusees_sans_tentative():
+    s, _, calls, clk = counting(fail="Temporary Suspension: Try again in 1727 seconds")
+    r = s.info(1, CAM)
+    assert r["error"] == "locked" and calls["n"] == 1
+    with pytest.raises(LightError) as e:
+        s.set_light(1, CAM, True, 10)
+    assert e.value.code == "locked" and calls["n"] == 1                     # la commande n'a pas réessayé
+    clk.t += 1700
+    s.info(1, CAM)
+    assert calls["n"] == 1
+    clk.t += 200
+    s.info(1, CAM)
+    assert calls["n"] == 2
+
+
+def test_une_seule_authentification_par_sonde_reussie():
+    s, _, calls, _ = counting()
+    s.info(1, CAM)
+    assert calls["n"] == 1
+
+
+def test_bibliotheque_appelee_sans_nouvelle_tentative_automatique():
+    import inspect
+    assert "retryStok=False" in inspect.getsource(lm.default_factory)

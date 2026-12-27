@@ -13,8 +13,18 @@ Le diagnostic de votre caméra n'annonce en ONVIF que les services « média » 
 * La lumière change l'image : la détection de mouvement fait une pause (comme pour un mouvement PTZ).
 * Erreurs réduites à un code court (identifiants, réseau, délai, non pris en charge) : jamais le texte de la bibliothèque.
 
+## Protection contre le blocage de la caméra (important)
+Les caméras Tapo **suspendent l'accès local** après quelques identifiants refusés (« Temporary Suspension: Try again in … seconds », environ 30 minutes), ce qui peut aussi gêner l'application Tapo. Pour ne jamais en arriver là :
+* **Désactivé par défaut, par caméra** (case « Lumière et sirène (Tapo) » dans l'écran Caméras, administrateurs) : tant qu'elle est décochée, le panneau n'adresse **aucune** requête Tapo à la caméra.
+* **Une seule tentative de connexion** par opération (pas de nouvelle tentative automatique de la bibliothèque).
+* **Identifiants refusés → une heure sans réessayer** ; suspension annoncée par la caméra → 30 minutes ; réseau / délai → 5 minutes. Les commandes sont refusées pendant la pause, sans toucher la caméra.
+* Le diagnostic `--light` doit être lancé **une seule fois** ; en cas de refus, attendez la fin de la suspension avant de recommencer.
+
+## Authentification
+Essai 1 : compte caméra (celui de l'application). Beaucoup de micrologiciels exigent à la place l'utilisateur `admin` avec le **mot de passe du compte TP-Link (cloud)**. Ce secret donne accès à tout le compte Tapo : il n'est **pas** enregistré par le panneau à ce stade (décision en attente).
+
 ## À tester chez vous
-1. `sudo /opt/nvr/venv/bin/python -m nvr_core.diag 192.168.1.118 --light` : sonde en **lecture seule** ; collez-moi le résultat (sans mot de passe). C'est ce qui dira si votre modèle expose la lumière et la sirène.
+1. Mettre d'abord à jour le venv (`cd /root/abcam && git pull && NVR_REF=claude/inspiring-cerf-nyui6c ./install.sh`) : `python -m nvr_core.diag` utilise la copie INSTALLÉE du code, pas celle du dépôt. Puis, **après la fin de toute suspension** : `/opt/nvr/venv/bin/python -m nvr_core.diag 192.168.1.118 --light` : sonde en **lecture seule** ; collez-moi le résultat (sans mot de passe). C'est ce qui dira si votre modèle expose la lumière et la sirène.
 2. Direct → plein écran sur la caméra : les boutons doivent apparaître seulement si la sonde les confirme. Allumez, vérifiez l'extinction automatique, essayez la sirène.
 3. Si « identifiants refusés » : le pilotage Tapo exige parfois le compte caméra créé dans l'application (celui déjà utilisé pour le RTSP) ; un micrologiciel récent peut demander une autre authentification.
 
