@@ -10,6 +10,7 @@ cleanup() { for f in queue notifier; do [ -f "$W/$f.pid" ] && kill "$(cat "$W/$f
 trap cleanup EXIT
 mkdir -p "$W/keys" "$W/tls" "$W/vol/rec" /run/php
 echo x > "$W/vol/.nvr-volume"
+head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > "$W/integrity.key"; export NVR_INTEGRITY_KEY="$W/integrity.key"   # journal d'intégrité actif pendant les essais
 # Deux adresses PRIVÉES (RFC 1918) sur lo : le service nvr-core refuse (à raison) les caméras en 127.x
 ip addr add 192.168.77.5/32 dev lo; ip addr add 192.168.77.6/32 dev lo
 echo '{"scan_subnets": ["192.168.77.0/24"]}' > "$W/runtime.json"
