@@ -41,6 +41,7 @@ class EventManager:
         self.cfgs: dict[int, tuple[DetectCfg, int, int]] = {}     # caméra -> (détection, pré-roll, post-roll)
         self.lock = threading.Lock()
         self.on_event = None                      # rappel(event_id, camera_id) : notifications (phase 4), mise en évidence
+        self.locator = None                       # callable(camera_id, jpeg) -> bbox | None : localise le mouvement DANS l'image d'événement (MotionManager)
         self.ai = None                            # AiManager : analyse par IA APRÈS coup, jamais bloquante (voir ai.py)
         self.recorder = None                      # EventRecorder : enregistrement « sur événement » (copie du tampon sur le disque)
         self.mode_of = None                       # callable(camera_id) -> 'continuous' | 'event' | 'off' (mode effectif, planning compris)
@@ -114,19 +115,36 @@ class EventManager:
             log.warning("événement %s : %s", eid, self.last_error)
             return
         try:
+            t_grab = time.monotonic()
             jpg = self.grab(cam)
+            lag = time.monotonic() - t_grab
             if not jpg or jpg[:2] != b"\xff\xd8":
                 self.stats["image_failures"] += 1
                 self.last_error = f"caméra {cam} : go2rtc n'a pas fourni d'image (secours : image extraite du clip)"
                 log.warning("événement %s : %s", eid, self.last_error)
                 return
             started = datetime.fromtimestamp(at, timezone.utc)
+            self._refine_box(cam, eid, jpg, at, lag)
             self._store_image(cam, eid, started, jpg)
             self.stats["images"] += 1
         except Exception:  # noqa: BLE001 — un échec d'image n'annule jamais l'événement
             self.stats["image_failures"] += 1
             self.last_error = f"image de l'événement {eid} : erreur inattendue (voir le journal)"
             log.exception("image d'événement %s", eid)
+
+    def _refine_box(self, cam: int, eid: int, jpg: bytes, at: float, lag: float) -> None:
+        """Le cadre doit entourer le mouvement DANS l'image enregistrée. L'image est prise après la détection (délai d'obtention + traitement) : pour un objet rapide, le cadre de
+        la détection ne correspond plus. On le recalcule sur l'image elle-même ; sans résultat fiable, on ne garde l'ancien cadre que si l'image est quasi simultanée."""
+        try:
+            ref = self.locator(cam, jpg) if self.locator else None
+            if ref is not None:
+                self.db.execute("UPDATE events SET bbox = ? WHERE id = ?", (json.dumps(ref), eid))
+                self.stats["boxes_refined"] = self.stats.get("boxes_refined", 0) + 1
+            elif (self.clock() - at) > 0.6:                      # image trop tardive pour que le cadre de la détection y corresponde : pas de cadre plutôt qu'un faux
+                self.db.execute("UPDATE events SET bbox = NULL WHERE id = ?", (eid,))
+                self.stats["boxes_dropped"] = self.stats.get("boxes_dropped", 0) + 1
+        except Exception:  # noqa: BLE001
+            log.exception("cadre de l'événement %s", eid)
 
     def _store_image(self, cam: int, eid: int, started: datetime, jpg: bytes | None = None, from_file: Path | None = None) -> bool:
         """Écrit l'image (octets JPEG, ou extraite d'un fichier vidéo) + la vignette, puis met la ligne à jour."""
@@ -144,7 +162,23 @@ class EventManager:
             return False
         ok_thumb = _run([self.ffmpeg, "-hide_banner", "-loglevel", "error", "-y", "-i", str(self.root / img), "-vf", "scale=320:-2", "-q:v", "5", str(self.root / thumb)], 20)
         self.db.execute("UPDATE events SET image_path = ?, thumb_path = ? WHERE id = ?", (img, thumb if ok_thumb else None, eid))
+        self._draw_box(cam, eid, started, img)
         return True
+
+    def _draw_box(self, cam: int, eid: int, started: datetime, img: str) -> None:
+        """Copie de l'image avec le cadre ROUGE autour du mouvement (si sa position est fiable). L'image d'origine n'est jamais modifiée : preuve intacte."""
+        try:
+            row = self.db.one("SELECT bbox FROM events WHERE id = ?", (eid,))
+            bb = json.loads(row["bbox"]) if row and row["bbox"] else None
+            if not (isinstance(bb, list) and len(bb) == 4 and all(isinstance(v, (int, float)) and 0 <= v <= 1 for v in bb) and bb[2] > 0 and bb[3] > 0 and bb[0] + bb[2] <= 1.001 and bb[1] + bb[3] <= 1.001):
+                return
+            x, y, w, h = (float(v) for v in bb)
+            out = self._paths(cam, eid, started, "_b.jpg")
+            vf = f"drawbox=x=iw*{x:.4f}:y=ih*{y:.4f}:w=iw*{w:.4f}:h=ih*{h:.4f}:color=red@0.95:t=max(3\\,iw/320)"
+            if _run([self.ffmpeg, "-hide_banner", "-loglevel", "error", "-y", "-i", str(self.root / img), "-vf", vf, "-q:v", "3", str(self.root / out)], 20) and (self.root / out).is_file():
+                self.db.execute("UPDATE events SET bbox_image_path = ? WHERE id = ?", (out, eid))
+        except Exception:  # noqa: BLE001 — un cadre manquant n'annule jamais l'événement
+            log.exception("cadre de l'événement %s", eid)
 
     # --- clip -------------------------------------------------------------------------------------------------------------
     def _clip(self, cam: int, eid: int, pre: int, post: int) -> None:

@@ -40,8 +40,8 @@ def purge_expired(db: Db, root: str, now: datetime, days: int, require_mount: bo
         if _unlink(r, row["path"]):
             db.execute("DELETE FROM segments WHERE id = ?", (row["id"],))
             out["segments"] += 1
-    for row in db.query("SELECT id, image_path, thumb_path, clip_path FROM events WHERE started_at < ? AND locked = 0 ORDER BY started_at LIMIT ?", (cutoff, batch)):
-        if all(_unlink(r, row[k]) for k in ("image_path", "thumb_path", "clip_path") if row[k]):
+    for row in db.query("SELECT id, image_path, thumb_path, clip_path, bbox_image_path FROM events WHERE started_at < ? AND locked = 0 ORDER BY started_at LIMIT ?", (cutoff, batch)):
+        if all(_unlink(r, row[k]) for k in ("image_path", "thumb_path", "clip_path", "bbox_image_path") if row[k]):
             db.execute("DELETE FROM events WHERE id = ?", (row["id"],))
             out["events"] += 1
     return out

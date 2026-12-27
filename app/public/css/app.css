@@ -153,6 +153,7 @@ details>summary{cursor:pointer;color:var(--mut);padding:.4rem 0}
 .evimg{position:relative;max-width:100%;max-height:100%;display:inline-block}
 .evimg img{max-width:100%;max-height:calc(100dvh - 9rem);display:block}
 .evbox{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+#evrect{fill:rgba(255,59,59,.10);stroke:#ff3b3b;stroke-width:3px;vector-effect:non-scaling-stroke}
 #evclip{max-width:100%;max-height:calc(100dvh - 9rem)}
 
 /* ---------- Coque : rail (PC) + barre du bas (mobile / PWA) ---------- */
@@ -252,3 +253,10 @@ td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
 .chartwrap{position:relative}
 .donutc{font-size:2rem;font-weight:660;letter-spacing:-.03em}
 @media (max-width:899px){.pagehead .sp{display:none}.seg{max-width:100%}.kpi .v{font-size:1.6rem}}
+/* Cadre rouge de détection (superposé aux images d'événements) */
+.bxwrap{position:relative;display:block;line-height:0}
+.bxwrap>img{display:block;width:100%}
+svg.bx{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;overflow:visible}
+svg.bx rect{fill:rgba(255,59,59,.10);stroke:#ff3b3b;stroke-width:2.5px;vector-effect:non-scaling-stroke;filter:drop-shadow(0 0 2px rgba(0,0,0,.7))}
+.evcard .bxwrap{line-height:0}.evcard .bxwrap>img{aspect-ratio:16/9;object-fit:cover}
+.tlpop .bxwrap{width:160px}.evsel .bxwrap{width:6.5rem;flex:0 0 auto}.evsel .bxwrap>img{width:100%;aspect-ratio:16/9;object-fit:cover;border-radius:6px}

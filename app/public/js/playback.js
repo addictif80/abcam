@@ -87,7 +87,7 @@
       const r = await getJson('/rec/' + l.id + '/range?from=' + encodeURIComponent(iso(f)) + '&to=' + encodeURIComponent(iso(t)));
       if (seq !== fetchSeq || !r) return;
       l.segs = r.segments.map((s) => ({ id: s.id, start: Date.parse(s.start), end: Date.parse(s.end), locked: s.locked }));
-      l.events = r.events.map((e) => ({ id: e.id, cam: l.id, start: Date.parse(e.start), end: Date.parse(e.end), type: e.type, confidence: e.confidence, locked: e.locked, thumb: e.has_thumb }));
+      l.events = r.events.map((e) => ({ id: e.id, cam: l.id, start: Date.parse(e.start), end: Date.parse(e.end), type: e.type, confidence: e.confidence, locked: e.locked, thumb: e.has_thumb, bbox: e.bbox }));
       l.marks = r.bookmarks.map((m) => ({ id: m.id, at: Date.parse(m.at), label: m.label, mine: m.mine }));
       if (l === lanes[0]) { canExport = r.can_export; $('actions').hidden = !canExport; }
     }));
@@ -223,6 +223,9 @@
 
   // aperçu au survol (souris) : vignette de l'événement, sinon image de l'enregistrement à cet instant
   let hoverTimer = null;
+  // Cadre rouge autour du mouvement sur les vignettes (survol de la frise, événement sélectionné)
+  if (window.NvrBox) { window.NvrBox.wrap($('tlpopimg'), null); window.NvrBox.wrap($('evselimg'), null); }
+  const setBox = (img, bbox) => { const w = img.parentElement; if (!w || !w.classList.contains('bxwrap')) return; w.querySelectorAll('svg.bx').forEach((n) => n.remove()); const sv = window.NvrBox && window.NvrBox.svg(bbox); if (sv) w.append(sv); };
   function hidePop() { clearTimeout(hoverTimer); $('tlpop').hidden = true; }
   function hover(e) {
     clearTimeout(hoverTimer);
@@ -235,6 +238,7 @@
       const img = $('tlpopimg'), pop = $('tlpop'), wr = $('tlwrap').getBoundingClientRect();
       pop.style.left = Math.min(Math.max(0, e.clientX - wr.left - 85), Math.max(0, wr.width - 172)) + 'px';
       $('tlpoptxt').textContent = txt;
+      setBox(img, hit && hit.thumb ? hit.bbox : null);
       img.onload = () => { pop.hidden = false; }; img.onerror = hidePop;
       if (img.dataset.u !== url) { img.dataset.u = url; img.src = url; } else pop.hidden = false;
     }, 120);
@@ -243,7 +247,7 @@
   // ---- événements : sélection, saut, mode « événements seulement » ------------------------------------------------------------
   function selectEvent(ev) {
     sel = ev; $('evsel').hidden = false;
-    $('evselimg').src = ev.thumb ? '/evenements/' + ev.id + '/vignette' : ''; $('evselimg').hidden = !ev.thumb;
+    $('evselimg').src = ev.thumb ? '/evenements/' + ev.id + '/vignette' : ''; $('evselimg').hidden = !ev.thumb; setBox($('evselimg'), ev.thumb ? ev.bbox : null);
     const cam = (CAMS.find((c) => c.id === ev.cam) || {}).name || '';
     $('evseltxt').textContent = typeOf(ev.type)[0] + ' ' + typeOf(ev.type)[1] + ' · ' + cam + ' · ' + dtfmt.format(new Date(ev.start)) + ' · ' + Math.max(1, Math.round((ev.end - ev.start) / 1000)) + ' s' + (ev.confidence ? ' · ' + ev.confidence + ' %' : '');
     seek(ev.start - PRE, true);

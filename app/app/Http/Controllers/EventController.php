@@ -66,8 +66,8 @@ class EventController extends Controller
     public function file(Request $request, int $event, string $kind)
     {
         $e = $this->find($request, $event);
-        $path = ['image' => $e->image_path, 'vignette' => $e->thumb_path, 'clip' => $e->clip_path][$kind] ?? null;
-        abort_unless($path && preg_match('#^ev/(cam\d{1,6}/\d{8}T\d{6}Z_\d{1,12}(?:_t)?\.(?:jpg|mp4))$#', $path, $m) === 1, 404);
+        $path = ['image' => $e->image_path, 'vignette' => $e->thumb_path, 'clip' => $e->clip_path, 'annotee' => $e->bbox_image_path][$kind] ?? null;
+        abort_unless($path && preg_match('#^ev/(cam\d{1,6}/\d{8}T\d{6}Z_\d{1,12}(?:_t|_b)?\.(?:jpg|mp4))$#', $path, $m) === 1, 404);
         $type = str_ends_with($path, '.mp4') ? 'video/mp4' : 'image/jpeg';
 
         return response('', 200, ['X-Accel-Redirect' => '/_e/'.$m[1], 'Content-Type' => $type, 'Cache-Control' => 'private, no-store', 'X-Content-Type-Options' => 'nosniff']);
@@ -163,7 +163,7 @@ class EventController extends Controller
 
         return [
             'id' => $r->id, 'camera_id' => $r->camera_id, 'camera' => $r->camera_name, 'type' => $r->type, 'confidence' => $r->confidence, 'source' => $r->source,
-            'start' => $iso($r->started_at), 'end' => $iso($r->ended_at), 'has_image' => (bool) $r->image_path, 'has_thumb' => (bool) $r->thumb_path, 'has_clip' => (bool) $r->clip_path,
+            'start' => $iso($r->started_at), 'end' => $iso($r->ended_at), 'has_image' => (bool) $r->image_path, 'has_thumb' => (bool) $r->thumb_path, 'has_clip' => (bool) $r->clip_path, 'has_boxed' => (bool) ($r->bbox_image_path ?? null),
             'locked' => (bool) $r->locked, 'bbox' => $r->bbox ? json_decode($r->bbox, true) : null,
             'description' => $r->description, 'labels' => $r->labels ? json_decode($r->labels, true) : null, 'ai' => $r->ai_status, 'ai_model' => $r->ai_model,
         ];

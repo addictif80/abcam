@@ -124,16 +124,52 @@ class Analyzer:
         return out
 
     def _bbox(self, blocks: np.ndarray) -> list | None:
-        """Cadre autour du mouvement, seulement s'il est FIABLE : région compacte (bien remplie), pas trop grande."""
-        ys, xs = np.where(blocks)
-        if len(xs) < 3:
+        """Cadre autour du mouvement, seulement s'il est FIABLE.
+        La différence entre deux images contient l'objet à sa nouvelle place ET à l'ancienne (« fantôme ») : on prend donc la plus grosse zone connexe (en réunissant les zones voisines),
+        pas l'ensemble du masque. Pas de cadre plutôt qu'un faux cadre : zone trop dispersée, trop petite ou immense."""
+        comps = _components(blocks)
+        if not comps:
             return None
-        x0, x1, y0, y1 = xs.min(), xs.max() + 1, ys.min(), ys.max() + 1
-        fill = len(xs) / ((x1 - x0) * (y1 - y0))
-        if fill < 0.30 or (x1 - x0) * (y1 - y0) * 4 > 0.5 * W * H:   # éparpillé (bruit, plusieurs sources) ou immense : pas de cadre plutôt qu'un faux cadre
+        comps.sort(key=lambda c: -len(c[0]))
+        main = comps[0]
+        if len(main[0]) < 3:
+            return None
+        x0, x1, y0, y1 = main[1]
+        n = len(main[0])
+        for other in comps[1:]:                                     # zones voisines (≤ 3 blocs d'écart) : probablement le même objet qui s'est déplacé
+            ox0, ox1, oy0, oy1 = other[1]
+            if len(other[0]) >= 3 and ox0 <= x1 + 3 and ox1 >= x0 - 3 and oy0 <= y1 + 3 and oy1 >= y0 - 3:
+                x0, x1, y0, y1, n = min(x0, ox0), max(x1, ox1), min(y0, oy0), max(y1, oy1), n + len(other[0])
+        area = (x1 - x0) * (y1 - y0)
+        if n / area < 0.25 or area * 4 > 0.5 * W * H:               # éparpillé (bruit, plusieurs sources) ou immense
             return None
         bw, bh = W // 2, H // 2
         return [round(x0 / bw, 4), round(y0 / bh, 4), round((x1 - x0) / bw, 4), round((y1 - y0) / bh, 4)]
+
+
+def _components(blocks: np.ndarray) -> list:
+    """Zones connexes (8 voisins) d'un masque de blocs : [(liste des (x, y), (x0, x1, y0, y1 exclusif))]. 80×45 cellules : instantané."""
+    h, w = blocks.shape
+    seen = np.zeros_like(blocks, dtype=bool)
+    out = []
+    for y0, x0 in zip(*np.where(blocks)):
+        if seen[y0, x0]:
+            continue
+        stack, cells = [(int(x0), int(y0))], []
+        seen[y0, x0] = True
+        while stack:
+            x, y = stack.pop()
+            cells.append((x, y))
+            for dy in (-1, 0, 1):
+                for dx in (-1, 0, 1):
+                    nx, ny = x + dx, y + dy
+                    if 0 <= nx < w and 0 <= ny < h and blocks[ny, nx] and not seen[ny, nx]:
+                        seen[ny, nx] = True
+                        stack.append((nx, ny))
+        xs = [c[0] for c in cells]
+        ys = [c[1] for c in cells]
+        out.append((cells, (min(xs), max(xs) + 1, min(ys), max(ys) + 1)))
+    return out
 
 
 def confidence(area: float, cfg: DetectCfg) -> int:

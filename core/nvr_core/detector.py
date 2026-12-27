@@ -1,5 +1,6 @@
 """Détecteurs de mouvement : un FFmpeg par caméra lit le flux SECONDAIRE de go2rtc (image 160×90 en niveaux de gris, 4 i/s) ;
 l'analyse (motion.Analyzer) tourne en Python/NumPy. Pause pendant et juste après tout mouvement PTZ (le fond change)."""
+import collections
 import logging
 import os
 import shutil
@@ -9,7 +10,7 @@ import time
 
 import numpy as np
 
-from .motion import ANALYSIS_FPS, H, W, Analyzer, DetectCfg
+from .motion import ANALYSIS_FPS, H, W, Analyzer, DetectCfg, _components
 from .recorder import BACKOFF
 
 log = logging.getLogger("nvr.detect")
@@ -24,6 +25,7 @@ class MotionThread(threading.Thread):
         self._stop_evt = threading.Event()
         self.proc: subprocess.Popen | None = None
         self.state, self.frames, self.last_error = "starting", 0, None
+        self.bg: collections.deque = collections.deque(maxlen=12)       # ~3 s d'images : sert à localiser le mouvement DANS l'image d'événement (fond = médiane)
 
     def stop(self):
         self._stop_evt.set()
@@ -74,8 +76,47 @@ class MotionThread(threading.Thread):
                 return
             last = self.frames
 
+    def locate(self, jpeg: bytes) -> list | None:
+        """Cadre du mouvement tel qu'il est DANS cette image (prise une fraction de seconde après la détection : l'objet a pu bouger).
+        Fond = médiane des dernières images de l'analyse ; ce qui diffère du fond = l'objet à sa place actuelle. None si rien de fiable (objet immobile depuis des secondes, scène instable…)."""
+        frames = list(self.bg)
+        if len(frames) < 5:
+            return None
+        try:
+            r = subprocess.run([self.mgr.ffmpeg, "-hide_banner", "-loglevel", "error", "-i", "pipe:0", "-vf", f"scale={W}:{H},format=gray", "-frames:v", "1", "-f", "rawvideo", "pipe:1"], input=jpeg, capture_output=True, timeout=10)
+        except (OSError, subprocess.SubprocessError):
+            return None
+        if r.returncode != 0 or len(r.stdout) != W * H:
+            return None
+        cur = np.frombuffer(r.stdout, np.uint8).reshape(H, W).astype(np.float32)
+        bgm = np.median(np.stack(frames).astype(np.float32), axis=0)
+        a = self.analyzer
+        changed = (np.abs(cur - bgm) > a.cfg.pixel_threshold) & a.mask
+        blocks = changed.reshape(H // 2, 2, W // 2, 2).sum(axis=(1, 3)) >= 3
+        if float(blocks.sum()) * 4 / a.area_px > Analyzer.GLOBAL:        # changement global (lumière…) : pas de cadre
+            return None
+        # « Fantôme » : si l'objet était immobile dans le fond puis est parti, l'image diffère du fond à son ANCIENNE place aussi. L'objet réel est là où il y a du mouvement
+        # dans les toutes dernières images ; on garde les zones qui touchent ce mouvement récent (s'il n'y en a pas, on garde tout : objet arrêté).
+        recent = (np.abs(frames[-1].astype(np.float32) - frames[-2].astype(np.float32)) > a.cfg.pixel_threshold) & a.mask
+        rb = recent.reshape(H // 2, 2, W // 2, 2).sum(axis=(1, 3)) >= 3
+        if rb.any():
+            pad = np.pad(rb, 3)
+            near = np.zeros_like(rb)
+            for dy in range(7):
+                for dx in range(7):
+                    near |= pad[dy:dy + rb.shape[0], dx:dx + rb.shape[1]]
+            keep = np.zeros_like(blocks)
+            for cells, _ in _components(blocks):
+                if sum(1 for x, y in cells if near[y, x]) > 0:
+                    for x, y in cells:
+                        keep[y, x] = True
+            if keep.any():
+                blocks = keep
+        return a._bbox(blocks)
+
     def _on_frame(self, frame: np.ndarray):
         now = self.mgr.clock()
+        self.bg.append(frame.copy())
         if now - self.mgr.last_ptz.get(self.cam, 0.0) < PTZ_SETTLE_S:
             self.analyzer.reset()                               # la caméra bouge : le fond n'est plus valable, pas de détection
             return
@@ -93,6 +134,8 @@ class MotionManager:
         self.ffmpeg = ffmpeg or shutil.which("ffmpeg") or "ffmpeg"
         self.threads: dict[int, MotionThread] = {}
         self.lock = threading.Lock()
+        if hasattr(events, "locator"):
+            events.locator = self.locate
 
     def apply(self, cfgs: dict[int, DetectCfg]) -> None:
         with self.lock:
@@ -105,6 +148,10 @@ class MotionManager:
                 if cid not in self.threads:
                     self.threads[cid] = MotionThread(self, cid, cfg)
                     self.threads[cid].start()
+
+    def locate(self, cam: int, jpeg: bytes) -> list | None:
+        t = self.threads.get(cam)
+        return t.locate(jpeg) if t else None
 
     def status(self) -> dict:
         return {cid: {"state": t.state, "frames": t.frames, "error": t.last_error} for cid, t in self.threads.items()}

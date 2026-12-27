@@ -68,5 +68,6 @@
 </div>
 @endsection
 @push('scripts')
+<script src="{{ \App\Support\Assets::js('box.js') }}" defer></script>
 <script src="{{ \App\Support\Assets::js('playback.js') }}" defer></script>
 @endpush

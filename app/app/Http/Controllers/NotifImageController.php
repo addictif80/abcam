@@ -17,10 +17,12 @@ class NotifImageController extends Controller
     public function show(Request $request, int $event)
     {
         $u = User::find((int) $request->query('u'));
-        $e = DB::table('events')->where('id', $event)->first(['camera_id', 'image_path']);
+        $e = DB::table('events')->where('id', $event)->first(['camera_id', 'image_path', 'bbox_image_path']);
         abort_unless($u && $e && $e->image_path, 404);
         abort_unless(! $u->isDisabled() && UserGuard::valid($u) && CameraAccess::can($u, $e->camera_id, 'view'), 403);
-        abort_unless(preg_match('#^ev/(cam\d{1,6}/\d{8}T\d{6}Z_\d{1,9}\.jpg)$#', $e->image_path, $m) === 1, 404);
+        // La notification montre l'image AVEC le cadre rouge autour du mouvement quand il existe (copie ; l'original reste intact).
+        $path = $e->bbox_image_path ?: $e->image_path;
+        abort_unless(preg_match('#^ev/(cam\d{1,6}/\d{8}T\d{6}Z_\d{1,9}(?:_b)?\.jpg)$#', $path, $m) === 1, 404);
 
         return response('', 200, ['X-Accel-Redirect' => '/_e/'.$m[1], 'Content-Type' => 'image/jpeg', 'Cache-Control' => 'private, no-store', 'X-Content-Type-Options' => 'nosniff']);
     }

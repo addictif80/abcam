@@ -228,3 +228,73 @@ def test_mouvement_ininterrompu_decoupe_en_evenements_de_10_minutes(db, tmp_path
     assert from_db(rows[0]["ended_at"]) == from_db(rows[1]["started_at"])                    # sans trou entre les deux
     ev.close_all(t + MAX_EVENT_S + 5)
     assert 1 not in ev.open and 1 not in ev.open_since
+
+
+# ---- cadre rouge autour du mouvement ------------------------------------------------------------------------------------------------------------------
+
+def _gray_jpeg(tmp_path, w=640, h=360):
+    f = tmp_path / "g.jpg"
+    subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", f"color=c=0x808080:s={w}x{h}:d=1", "-frames:v", "1", str(f)], check=True)
+    return f.read_bytes()
+
+
+def _rgb(path, x, y, w=640, h=360):
+    raw = subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-i", str(path), "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], capture_output=True, check=True).stdout
+    i = (y * w + x) * 3
+    return raw[i], raw[i + 1], raw[i + 2]
+
+
+def test_image_annotee_cadre_rouge_original_intact_et_purge(db, tmp_path):
+    import hashlib
+    from datetime import datetime, timedelta
+    from nvr_core.retention import purge_expired
+    jpg = _gray_jpeg(tmp_path)
+    root = tmp_path / "nvr"; (root / "rec").mkdir(parents=True); (root / ".nvr-volume").write_text("x")
+    ev = EventManager(db, str(root), False, lambda cam: jpg, None, segment_s=3)
+    ev.configure(1, DetectCfg(enabled=True), 5, 15)
+    eid = ev.start(1, time.time(), 0.05, [0.25, 0.30, 0.30, 0.40])
+    row = wait(lambda: (lambda r: r if r and r["bbox_image_path"] else None)(db.one("SELECT image_path, thumb_path, bbox_image_path FROM events WHERE id = ?", (eid,))), 20)
+    assert row, "image annotée absente"
+    orig, boxed = root / row["image_path"], root / row["bbox_image_path"]
+    assert row["bbox_image_path"].endswith("_b.jpg") and boxed.is_file()
+    assert hashlib.sha256(orig.read_bytes()).hexdigest() == hashlib.sha256(jpg).hexdigest()           # l'original n'a pas changé d'un octet
+    r, g, b = _rgb(boxed, int(640 * 0.25) + 1, int(360 * 0.30) + 40)                                    # sur le bord gauche du cadre
+    assert r > 200 and g < 90 and b < 90, (r, g, b)                                                     # rouge
+    assert max(abs(c - 128) for c in _rgb(boxed, 20, 20)) < 12                                          # hors du cadre : inchangé
+    assert max(abs(c - 128) for c in _rgb(boxed, int(640 * 0.40), int(360 * 0.50))) < 12                # l'intérieur reste visible (contour seulement)
+    # purge : l'image annotée part avec l'événement
+    db.execute("UPDATE events SET started_at = ? WHERE id = ?", ("2000-01-01 00:00:00.000", eid))
+    purge_expired(db, str(root), datetime.now(timezone.utc), 7, require_mount=False)
+    assert not boxed.exists() and not orig.exists() and db.one("SELECT id FROM events WHERE id = ?", (eid,)) is None
+
+
+def test_pas_de_cadre_sans_position_fiable(db, tmp_path):
+    jpg = _gray_jpeg(tmp_path)
+    root = tmp_path / "nvr"; (root / "rec").mkdir(parents=True); (root / ".nvr-volume").write_text("x")
+    ev = EventManager(db, str(root), False, lambda cam: jpg, None, segment_s=3)
+    ev.configure(1, DetectCfg(enabled=True), 5, 15)
+    eid = ev.start(1, time.time(), 0.05, None)
+    assert wait(lambda: db.one("SELECT image_path FROM events WHERE id = ?", (eid,))["image_path"], 20)
+    assert db.one("SELECT bbox_image_path FROM events WHERE id = ?", (eid,))["bbox_image_path"] is None
+    eid2 = ev.start(1, time.time() + 1, 0.05, [0.9, 0.9, 0.5, 0.5])                                     # cadre qui sort de l'image : refusé
+    wait(lambda: db.one("SELECT image_path FROM events WHERE id = ?", (eid2,))["image_path"], 20)
+    assert db.one("SELECT bbox_image_path FROM events WHERE id = ?", (eid2,))["bbox_image_path"] is None
+
+
+def test_cadre_recalcule_dans_l_image_ou_supprime_si_l_image_est_trop_tardive(db, tmp_path):
+    jpg = _gray_jpeg(tmp_path)
+    root = tmp_path / "nvr"; (root / "rec").mkdir(parents=True); (root / ".nvr-volume").write_text("x")
+    ev = EventManager(db, str(root), False, lambda cam: jpg, None, segment_s=3)
+    ev.configure(1, DetectCfg(enabled=True), 5, 15)
+    ev.locator = lambda cam, j: [0.6, 0.2, 0.2, 0.3]                                                     # position dans l'image
+    eid = ev.start(1, time.time(), 0.05, [0.1, 0.1, 0.1, 0.1])                                          # position à l'instant de la détection
+    row = wait(lambda: (lambda r: r if r and r["bbox_image_path"] else None)(db.one("SELECT bbox, bbox_image_path FROM events WHERE id = ?", (eid,))), 20)
+    assert row and json.loads(row["bbox"]) == [0.6, 0.2, 0.2, 0.3]                                       # c'est celui de l'image qui est gardé et dessiné
+    ev.locator = lambda cam, j: None                                                                     # localisation impossible
+    eid2 = ev.start(1, time.time() - 5, 0.05, [0.1, 0.1, 0.1, 0.1])                                     # image prise 5 s après la détection : ancien cadre faux
+    assert wait(lambda: db.one("SELECT image_path FROM events WHERE id = ?", (eid2,))["image_path"], 20)
+    time.sleep(0.3)
+    assert db.one("SELECT bbox, bbox_image_path FROM events WHERE id = ?", (eid2,)) == {"bbox": None, "bbox_image_path": None} or dict(db.one("SELECT bbox, bbox_image_path FROM events WHERE id = ?", (eid2,))) == {"bbox": None, "bbox_image_path": None}
+    eid3 = ev.start(1, time.time(), 0.05, [0.1, 0.1, 0.1, 0.1])                                         # image quasi simultanée : le cadre de la détection est encore bon
+    assert wait(lambda: db.one("SELECT bbox_image_path FROM events WHERE id = ?", (eid3,))["bbox_image_path"], 20)
+    assert json.loads(db.one("SELECT bbox FROM events WHERE id = ?", (eid3,))["bbox"]) == [0.1, 0.1, 0.1, 0.1]

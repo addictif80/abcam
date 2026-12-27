@@ -54,7 +54,7 @@ class PlaybackController extends Controller
         $f = $from->format('Y-m-d H:i:s.v');
         $t = $to->format('Y-m-d H:i:s.v');
         $events = DB::table('events')->where('camera_id', $camera->id)->where('started_at', '<', $t)->whereRaw('COALESCE(ended_at, started_at) > ?', [$f])
-            ->orderBy('started_at')->limit(2000)->get(['id', 'started_at', 'ended_at', 'type', 'confidence', 'locked', 'thumb_path']);
+            ->orderBy('started_at')->limit(2000)->get(['id', 'started_at', 'ended_at', 'type', 'confidence', 'locked', 'thumb_path', 'bbox']);
         $marks = DB::table('bookmarks')->where('camera_id', $camera->id)->where('at', '>=', $f)->where('at', '<', $t)->orderBy('at')->limit(500)->get(['id', 'at', 'label', 'user_id']);
         $me = $request->user();
 
@@ -64,7 +64,7 @@ class PlaybackController extends Controller
             ])->all(),
             'events' => $events->map(fn ($e) => [
                 'id' => $e->id, 'start' => $this->iso($e->started_at), 'end' => $this->iso($e->ended_at ?? $e->started_at), 'type' => $e->type, 'confidence' => $e->confidence,
-                'locked' => (bool) $e->locked, 'has_thumb' => $e->thumb_path !== null,
+                'locked' => (bool) $e->locked, 'has_thumb' => $e->thumb_path !== null, 'bbox' => $e->bbox ? json_decode($e->bbox, true) : null,
             ])->all(),
             'bookmarks' => $marks->map(fn ($m) => ['id' => $m->id, 'at' => $this->iso($m->at), 'label' => $m->label, 'mine' => $m->user_id === $me->id || $me->isAdmin()])->all(),
             'can_export' => CameraAccess::can($me, $camera->id, 'export'),

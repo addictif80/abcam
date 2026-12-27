@@ -92,3 +92,12 @@ Consommation mémoire du tampon sur 4 caméras en 2K (tmpfs de `/run/nvr-core`, 
 ### Limites connues
 - Au tout début d'un événement après un redémarrage, ou si le service de caméras a été arrêté, l'« avant » peut être plus court que demandé.
 - Les segments d'un enregistrement sur événement durent 2 s (au lieu d'une minute) : la chronologie les enchaîne sans coupure visible, mais ils sont plus nombreux en base.
+
+## Cadre rouge autour du mouvement (ajout)
+
+* **Cause du cadre invisible** : le trait SVG de la page Événements avait une épaisseur de 0,006 pixel (`vector-effect: non-scaling-stroke` avec une valeur prévue pour un espace normalisé) ; de plus la détection abandonnait souvent le cadre (la différence entre deux images montre l'objet à deux endroits).
+* **Détection** : le cadre est la plus grosse zone connexe (zones voisines réunies), plus tout le masque.
+* **Dans l'image enregistrée** : l'image est prise une fraction de seconde après la détection, l'objet a pu bouger. Le cadre est donc **recalculé sur l'image elle-même** (comparée à la médiane des ~3 dernières secondes d'analyse, en écartant le « fantôme » d'un objet qui était immobile puis est parti). Sans résultat fiable, l'ancien cadre n'est gardé que si l'image est quasi simultanée (≤ 0,6 s) ; sinon : pas de cadre.
+* **Affichage** : cadre rouge superposé (galerie, détail, vignette de la frise, événement sélectionné en relecture). L'**image d'origine n'est jamais modifiée** ; une copie `_b.jpg` avec le cadre incrusté sert aux notifications (`/evenements/ID/annotee`), supprimée avec l'événement.
+* **Le cadre est fixe** : calculé une fois pour l'image ; il ne suit pas l'objet dans le clip vidéo (le suivi image par image n'existe pas).
+* **Non vérifié sur une vraie caméra** : mes flux de test principal et secondaire ne sont pas synchronisés, donc seule la chaîne est validée (e2e) et le calcul l'est sur des images synthétiques.

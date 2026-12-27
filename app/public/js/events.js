@@ -34,6 +34,7 @@
     const b = document.createElement('b'); b.textContent = (TYPES[e.type] || ['', e.type])[0] + ' ' + e.camera;
     const t = document.createElement('span'); t.textContent = dt.format(new Date(e.start));
     cap.append(b, t); el.append(img, cap);
+    if (e.has_thumb && e.bbox && window.NvrBox) window.NvrBox.wrap(img, e.bbox);                       // cadre rouge autour du mouvement
     if (e.locked) { const l = document.createElement('span'); l.className = 'lk'; l.textContent = '🔒'; el.append(l); }
     el.addEventListener('click', () => openDetail(e.id));
     el.addEventListener('keydown', (k) => { if (k.key === 'Enter') openDetail(e.id); });

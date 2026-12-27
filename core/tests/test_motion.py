@@ -112,3 +112,77 @@ def test_config_invalide_tolere_et_confiance_bornee():
     assert c.sensitivity == 10 and c.zones == [[0.1, 0.1, 0.5, 0.5]] and c.quiet_s == 2.0 and parse_detect(None).enabled is False
     assert 30 <= confidence(0.0001, c) <= 95 and confidence(1.0, c) == 95
     assert build_mask(DetectCfg(zones=[[0, 0, 1, 1]], masks=[[0, 0, 1, 1]])).sum() == 0
+
+
+def test_cadre_sur_un_objet_rapide_malgre_le_fantome_de_l_ancienne_position():
+    """La différence d'images montre l'objet à deux endroits ; l'ancien cadre (tout le masque) était rejeté. Le nouveau prend la zone connexe principale."""
+    a = an()
+    frames = [still() for _ in range(20)]
+    for i in range(10):
+        frames.append(with_box(still(), 10 + (i % 2) * 70, 30, 24, 24))      # saute de 70 px : deux taches éloignées dans la différence
+    frames += [still() for _ in range(60)]
+    ev = [d for _, k, d in run(a, frames) if k == "start"]
+    assert ev and ev[0].bbox is not None
+    x, y, w, h = ev[0].bbox
+    assert 0.10 < w < 0.30 and 0.15 < h < 0.40 and 0 <= x < 0.9            # un seul objet (≈ 24 px sur 160), pas les deux taches réunies
+
+
+def test_cadre_reunit_les_zones_voisines_d_un_meme_objet():
+    from nvr_core.motion import _components
+    import numpy as np
+    m = np.zeros((45, 80), bool)
+    m[10:14, 10:14] = True
+    m[10:14, 16:20] = True                                                    # 2 blocs d'écart : même objet
+    assert len(_components(m)) == 2
+    a = an()
+    bb = a._bbox(m)
+    assert bb is not None and bb[2] == pytest.approx(10 / 80, abs=0.01)
+    m2 = m.copy(); m2[30:34, 60:64] = True                                    # autre objet très loin : ignoré
+    bb2 = a._bbox(m2)
+    assert bb2 is not None and bb2[0] < 0.2
+
+
+# ---- cadre DANS l'image d'événement (l'objet a bougé entre la détection et la prise de l'image) -----------------------------------------------------
+
+def _jpeg(frame90, w=640, h=360):
+    """Encode une image 160×90 en JPEG w×h (comme le ferait go2rtc pour l'image pleine résolution)."""
+    import subprocess
+    return subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "gray", "-s", f"{W}x{H}", "-i", "pipe:0", "-vf", f"scale={w}:{h}", "-frames:v", "1", "-f", "image2pipe", "-vcodec", "mjpeg", "pipe:1"],
+                          input=frame90.tobytes(), capture_output=True, check=True).stdout
+
+
+def _thread(frames):
+    from types import SimpleNamespace
+    from nvr_core.detector import MotionThread
+    t = MotionThread(SimpleNamespace(ffmpeg="ffmpeg", rtsp_port=0, clock=lambda: 0.0, last_ptz={}, events=None), 1, DetectCfg(enabled=True))
+    for f in frames:
+        t.bg.append(f)
+    return t
+
+
+def test_localise_l_objet_a_sa_place_actuelle_pas_a_celle_de_la_detection():
+    t = _thread([still() for _ in range(12)])
+    img = _jpeg(with_box(still(), 100, 40, 24, 24))                        # l'objet est maintenant à droite (x ≈ 100/160)
+    bb = t.locate(img)
+    assert bb is not None
+    assert 0.55 < bb[0] < 0.70 and 0.35 < bb[1] < 0.50 and 0.10 < bb[2] < 0.25 and 0.18 < bb[3] < 0.38
+
+
+def test_localisation_impossible_sans_fond_assez_long_ou_objet_immobile_ou_changement_global():
+    assert _thread([still() for _ in range(3)]).locate(_jpeg(with_box(still(), 40, 30, 24, 24))) is None       # pas assez d'images de fond
+    boxed = with_box(still(), 40, 30, 24, 24)
+    assert _thread([boxed.copy() for _ in range(12)]).locate(_jpeg(boxed)) is None                              # immobile depuis des secondes : rien ne diffère du fond
+    bright = np.full((H, W), 220, np.uint8)
+    assert _thread([still() for _ in range(12)]).locate(_jpeg(bright)) is None                                  # lumière allumée : changement global
+    assert _thread([still() for _ in range(12)]).locate(b"pas une image") is None
+
+
+def test_localisation_ecarte_le_fantome_d_un_objet_qui_etait_immobile_puis_parti():
+    """Un objet immobile longtemps (dans le fond) puis en mouvement : l'image diffère du fond à son ancienne place ET à la nouvelle ; le cadre doit être à la nouvelle."""
+    f = [with_box(still(), 10, 30, 24, 24) for _ in range(10)] + [with_box(still(), 60, 30, 24, 24), with_box(still(), 90, 30, 24, 24)]
+    t = _thread(f)
+    bb = t.locate(_jpeg(with_box(still(), 112, 30, 24, 24)))               # il est maintenant en x ≈ 112
+    assert bb is not None and bb[0] > 0.55, bb                             # pas à l'ancienne place (x ≈ 10/160 = 0,06)
+    # objet arrêté (plus de mouvement récent) : on garde ce qui diffère du fond, sans prétendre savoir
+    g = [with_box(still(), 10, 30, 24, 24) for _ in range(12)]
+    assert _thread(g).locate(_jpeg(with_box(still(), 112, 30, 24, 24))) is not None

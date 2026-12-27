@@ -120,7 +120,7 @@ Route::middleware([EnsureInstalled::class])->group(function () {
             Route::get('/liste', 'index')->middleware('throttle:240,1,ev-list:');
             Route::get('/recents', 'recent')->middleware('throttle:120,1,ev-recent:');
             Route::get('/{event}', 'show')->whereNumber('event')->middleware('throttle:240,1,ev-show:');
-            Route::get('/{event}/{kind}', 'file')->whereNumber('event')->whereIn('kind', ['image', 'vignette', 'clip'])->middleware('throttle:1200,1,ev-file:');
+            Route::get('/{event}/{kind}', 'file')->whereNumber('event')->whereIn('kind', ['image', 'vignette', 'clip', 'annotee'])->middleware('throttle:1200,1,ev-file:');
             Route::post('/{event}/verrou', 'lock')->whereNumber('event')->middleware('throttle:60,1,ev-lock:');
         });
         Route::prefix('rec')->controller(\App\Http\Controllers\PlaybackController::class)->group(function () {
