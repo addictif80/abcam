@@ -144,6 +144,7 @@ exec runuser -u nvr-web -- php /opt/nvr/app/artisan "$@"
 WRAP
 chmod 0755 /usr/local/bin/nvr-admin
 runuser -u nvr-web -- php "$APP/artisan" migrate --force --no-interaction
+runuser -u nvr-web -- php "$APP/artisan" nvr:stats-rollup --backfill >/dev/null 2>&1 || true     # cumuls statistiques : rattrapage unique (sans effet si un historique existe)
 runuser -u nvr-web -- php "$APP/artisan" config:cache
 runuser -u nvr-web -- php "$APP/artisan" route:cache
 

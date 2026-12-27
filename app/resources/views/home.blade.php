@@ -1,19 +1,6 @@
 @extends('layouts.app')
 @section('title', 'Direct')
-@section('bar')
-<header class="bar">
-    <strong>NVR</strong>
-    <span><a class="muted" href="/lecture">Relecture</a> · <a class="muted" href="/evenements">Événements</a> · @if(auth()->user()->isAdmin())<a class="muted" href="/cameras">Caméras</a> · <a class="muted" href="/utilisateurs">Utilisateurs</a> · <a class="muted" href="/modes">Modes</a> · @endif @if(auth()->user()->isSuperAdmin())<a class="muted" href="/admin/acces">Accès</a> · <a class="muted" href="/admin/ia">IA</a> · @endif <a class="muted" href="/notifications">Notifications</a> · <a class="muted" href="/compte">Compte</a> · 
-    <form method="post" action="/deconnexion" style="display:inline">@csrf<button class="link">Déconnexion ({{ auth()->user()->login }})</button></form></span>
-</header>
-@endsection
 @section('content')
-<div id="housemode" class="row" role="group" aria-label="Mode Maison / Absent" style="gap:.3rem;align-items:center;margin-bottom:.5rem">
-    <button id="hm_home" class="chip" type="button" aria-pressed="false" @disabled(auth()->user()->role === 'viewer')>🏠 Maison</button>
-    <button id="hm_away" class="chip" type="button" aria-pressed="false" @disabled(auth()->user()->role === 'viewer')>🚪 Absent</button>
-    <button id="hm_auto" class="chip" type="button" aria-pressed="false" @disabled(auth()->user()->role === 'viewer') hidden>⏱ Auto</button>
-    <span class="muted">Mode : <b id="hm_state">…</b></span>
-</div>
 <div id="live" data-cameras='@json($cameras)' data-layouts='@json($layouts)' data-max-cols="4">
     @if(count($cameras) === 0)
         <h1>Direct</h1>
@@ -66,5 +53,4 @@
 @push('scripts')
 <script src="{{ \App\Support\Assets::js('player.js') }}" defer></script>
 <script src="{{ \App\Support\Assets::js('live.js') }}" defer></script>
-<script src="{{ \App\Support\Assets::js('housemode.js') }}" defer></script>
 @endpush

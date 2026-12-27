@@ -100,6 +100,12 @@ Route::middleware([EnsureInstalled::class])->group(function () {
             Route::post('/patrols/{patrol}/supprimer', 'destroy')->whereNumber('patrol')->middleware('throttle:30,1,patrol-delete:');
         });
 
+        Route::post('/usage/ping', [\App\Http\Controllers\UsageController::class, 'ping'])->middleware('throttle:20,1,usage-ping:');
+        Route::get('/statistiques', [\App\Http\Controllers\StatsController::class, 'page']);
+        Route::get('/statistiques/donnees', [\App\Http\Controllers\StatsController::class, 'data'])->middleware('throttle:60,1,stats-data:');
+        Route::get('/vue', [\App\Http\Controllers\SiteController::class, 'page']);
+        Route::get('/vue/donnees', [\App\Http\Controllers\SiteController::class, 'data'])->middleware('throttle:60,1,site-data:');
+        Route::post('/vue/cameras/{camera}', [\App\Http\Controllers\SiteController::class, 'place'])->whereNumber('camera')->middleware(['role:admin', 'throttle:60,1,site-place:']);
         Route::get('/lecture', [\App\Http\Controllers\PlaybackController::class, 'page']);
         Route::get('/evenements', [\App\Http\Controllers\EventController::class, 'page']);
         Route::prefix('evenements')->controller(\App\Http\Controllers\EventController::class)->group(function () {

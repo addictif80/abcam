@@ -47,7 +47,7 @@ function decrypt(bodyB64, ua, auth) {
   const swh = await page.evaluate(() => fetch('/sw.js').then((r) => ({ s: r.status, cc: r.headers.get('cache-control'), ct: r.headers.get('content-type'), hsts: r.headers.get('strict-transport-security') })));
   ok(swh.s === 200 && /no-cache|max-age=0|no-store/.test(swh.cc || '') && /javascript/.test(swh.ct) && !!swh.hsts, 'service worker : jamais mis en cache par le navigateur, en-têtes de sécurité conservés : ' + swh.cc);
   const head = await page.evaluate(() => ({ man: !!document.querySelector('link[rel=manifest]'), theme: document.querySelector('meta[name=theme-color]') && document.querySelector('meta[name=theme-color]').content, apple: !!document.querySelector('link[rel=apple-touch-icon]') }));
-  ok(head.man && head.theme === '#0e1217' && head.apple, 'pages : manifeste, couleur du thème, icône iOS');
+  ok(head.man && head.theme === '#07090c' && head.apple, 'pages : manifeste, couleur du thème, icône iOS');
   const reg = await page.evaluate(async () => { const r = await navigator.serviceWorker.ready; return { scope: r.scope, url: r.active && r.active.scriptURL }; });
   ok(reg.scope === 'https://127.0.0.1/' && reg.url.endsWith('/sw.js'), 'service worker enregistré sur tout le site : ' + reg.scope);
   for (const u of ['/', '/lecture', '/evenements', '/cameras', '/compte', '/notifications']) await page.goto('https://127.0.0.1' + u);

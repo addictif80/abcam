@@ -1,11 +1,5 @@
 @extends('layouts.app')
 @section('title', 'Caméras')
-@section('bar')
-<header class="bar">
-    <a href="/" class="muted">← Direct</a><strong>Caméras</strong> <a class="muted" href="/utilisateurs">Utilisateurs</a>
-    <form method="post" action="/deconnexion">@csrf<button class="link">Quitter</button></form>
-</header>
-@endsection
 @section('content')
     <h1>Caméras</h1>
 

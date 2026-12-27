@@ -1,11 +1,6 @@
 @extends('layouts.app')
+@section('width','narrow')
 @section('title', 'Modes Maison / Absent')
-@section('bar')
-<header class="bar">
-    <a href="/" class="muted">← Direct</a><strong>Modes</strong>
-    <span><a class="muted" href="/cameras">Caméras</a> · <a class="muted" href="/utilisateurs">Utilisateurs</a> · <form method="post" action="/deconnexion" style="display:inline">@csrf<button class="link">Quitter</button></form></span>
-</header>
-@endsection
 @section('content')
 <div id="modes" data-cameras='@json($cameras)' data-windows='@json($windows)' data-state='@json($state)'>
 <h1>Mode actuel</h1>

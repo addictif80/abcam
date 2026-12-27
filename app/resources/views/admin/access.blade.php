@@ -1,11 +1,6 @@
 @extends('layouts.app')
+@section('width','narrow')
 @section('title', 'Accès')
-@section('bar')
-<header class="bar">
-    <a href="/" class="muted">← Direct</a><strong>Accès</strong>
-    <form method="post" action="/deconnexion" style="display:inline">@csrf<button class="link">Quitter</button></form>
-</header>
-@endsection
 @section('content')
 <h1>Annuaire LDAP</h1>
 <div class="card">

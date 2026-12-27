@@ -1,11 +1,6 @@
 @extends('layouts.app')
+@section('width','narrow')
 @section('title', 'Notifications')
-@section('bar')
-<header class="bar">
-    <a href="/" class="muted">← Direct</a><strong>Notifications</strong>
-    <form method="post" action="/deconnexion" style="display:inline">@csrf<button class="link">Quitter</button></form>
-</header>
-@endsection
 @section('content')
 <div id="np" data-cameras='@json($cameras)' data-prefs='@json($prefs)' data-types='@json($types)' data-devices='@json($devices)' data-tz="{{ $tz }}">
 <h1>Cet appareil</h1>

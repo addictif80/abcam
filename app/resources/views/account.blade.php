@@ -1,11 +1,6 @@
 @extends('layouts.app')
+@section('width','narrow')
 @section('title', 'Mon compte')
-@section('bar')
-<header class="bar">
-    <a href="/" class="muted">← Direct</a><strong>Mon compte</strong>
-    <form method="post" action="/deconnexion" style="display:inline">@csrf<button class="link">Quitter</button></form>
-</header>
-@endsection
 @section('content')
 <h1>{{ auth()->user()->login }}</h1>
 <p class="muted">Rôle : <b>{{ ['admin' => 'administrateur', 'user' => 'utilisateur', 'viewer' => 'lecteur'][auth()->user()->role] ?? auth()->user()->role }}</b>

@@ -1,0 +1,9 @@
+{
+  "name": "nvr-ui",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Sources des scènes 3D du panneau. Le résultat (app/public/js/scenes/) est versionné : le serveur n'a besoin ni de Node ni de npm.",
+  "scripts": { "build": "node build.mjs" },
+  "dependencies": { "three": "0.188.0" },
+  "devDependencies": { "esbuild": "0.28.2" }
+}

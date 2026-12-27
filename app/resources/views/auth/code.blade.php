@@ -1,4 +1,7 @@
 @extends('layouts.app')
+@section('guest', '1')
+@section('hero')<canvas id="hero" aria-hidden="true"></canvas>@endsection
+@push('scripts')<script type="module" src="{{ \App\Support\Assets::js('scenes/hero.js') }}"></script>@endpush
 @section('title', 'Code de vérification')
 @section('content')
     <h1>Code de vérification</h1>
@@ -10,7 +13,7 @@
     <form method="post" action="/connexion/code">
         @csrf
         <label for="code">{{ $method === 'email' ? 'Code reçu (ou code de récupération)' : 'Code' }}</label>
-        <input id="code" name="code" inputmode="{{ $method === 'email' ? 'text' : 'numeric' }}" autocomplete="one-time-code" {{ $method === 'email' ? '' : 'pattern=[0-9\ ]*' }} maxlength="24" required autofocus>
+        <input id="code" name="code" inputmode="{{ $method === 'email' ? 'text' : 'numeric' }}" autocomplete="one-time-code" {!! $method === 'email' ? '' : 'pattern="[0-9 ]*"' !!} maxlength="24" required autofocus>
         @if($method === 'email')
             <label style="display:flex;gap:.5rem;align-items:center;font-weight:400;margin-top:.6rem"><input id="trust" name="trust" type="checkbox" value="1" style="width:auto"> Ne plus me demander de code sur cet appareil pendant 30 jours</label>
         @endif

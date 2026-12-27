@@ -1,11 +1,5 @@
 @extends('layouts.app')
 @section('title', 'Événements')
-@section('bar')
-<header class="bar">
-    <a href="/" class="muted">← Direct</a><strong>Événements</strong>
-    <span><a class="muted" href="/lecture">Relecture</a> · <form method="post" action="/deconnexion" style="display:inline">@csrf<button class="link">Quitter</button></form></span>
-</header>
-@endsection
 @section('content')
 <div id="ev" data-cameras='@json($cameras)' data-tz="{{ $tz }}" data-lock="{{ $canLock ? 1 : 0 }}">
 @if(count($cameras) === 0)

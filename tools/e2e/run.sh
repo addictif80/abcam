@@ -29,6 +29,8 @@ App\Support\Crypto::fromConfig()->ensureKey(); App\Support\Settings::set("setup_
 foreach (["adm"=>"admin","vue"=>"viewer"] as $l=>$r) { $u=App\Models\User::create(["login"=>$l,"name"=>$l,"role"=>$r,"password"=>"un-mot-de-passe-long"]); $s=App\Support\Totp::generateSecret(); $u->setTotpSecret($s); file_put_contents(getenv("W")."/sec_$l",$s); }
 foreach ([["Entrée","192.168.77.5"],["Jardin","192.168.77.6"]] as [$n,$ip]) { $c=App\Models\Camera::create(["name"=>$n,"ip"=>$ip,"credentials"=>"x"]); $c->setCredentials("cam","secret"); }'
 
+if [ "${E2E_SEED:-0}" = "1" ]; then php "$R/tools/e2e/seed_stats.php"; fi
+
 # Fausse caméra + go2rtc (flux 1 et 2 pointent vers la fausse caméra)
 python3 "$R/tools/make_scene.py" "$W/scene_main.mp4" "$W/scene_sub.mp4"
 "$R/tools/fake_camera.py" --go2rtc "$NVR_GO2RTC_BIN" --host 0.0.0.0 --port 554 --workdir "$W/cam" --scene-main "$W/scene_main.mp4" --scene-sub "$W/scene_sub.mp4" >/dev/null 2>&1 &

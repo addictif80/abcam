@@ -230,7 +230,9 @@
   $('pmanage').addEventListener('click', () => { ptzManage = !ptzManage; $('pmanage').textContent = ptzManage ? 'Terminer' : 'Gérer'; renderPresets(); });
   bindPad();
 
+  let fullId = null;
   function openFull(id) {
+    fullId = id;
     stopGrid(); $('full').hidden = false; $('fulltitle').textContent = byId.get(id).name;
     const v = $('fullvideo'); const st = $('fullstate'); badge(st, 'connecting');
     fullPlayer = new window.NvrPlayer.LivePlayer(v, id, 'main', (s, d) => badge(st, s, d)); fullPlayer.start();
@@ -241,6 +243,7 @@
   }
   $('ptztoggle').addEventListener('click', () => { $('ptz').classList.toggle('collapsed'); ptzEnd(); });
   function closeFull() {
+    fullId = null;
     ptzEnd(); ptzCam = null; $('ptz').hidden = true; $('ptztoggle').hidden = true; $('ptz').classList.remove('collapsed');
     if (fullPlayer) { fullPlayer.stop(); fullPlayer = null; }
     $('full').hidden = true;
@@ -248,6 +251,13 @@
     render();
   }
   $('fullclose').addEventListener('click', closeFull);
+  // Battement d'usage (statistiques de visionnage) : une fois par minute, les caméras réellement affichées, onglet visible seulement.
+  const ping = () => {
+    if (document.hidden) return;
+    const ids = fullId ? [fullId] : order.slice(page * size, page * size + size);
+    if (ids.length) fetch('/usage/ping', { method: 'POST', headers: { 'X-CSRF-TOKEN': csrf, Accept: 'application/json', 'Content-Type': 'application/json' }, body: JSON.stringify({ cameras: ids }), credentials: 'same-origin' }).catch(() => {});
+  };
+  setTimeout(ping, 4000); setInterval(ping, 60000);
 
   $('size').addEventListener('change', (e) => { size = Number(e.target.value); page = 0; render(); });
   $('layouts').addEventListener('change', (e) => { layoutId = e.target.value; applyLayout(); fillLayoutSelect(); render(); });
@@ -298,4 +308,6 @@
   pollEvents(); setInterval(pollEvents, 4000);
 
   applyLayout(); if (!layoutId) { /* garde la taille mémorisée */ } fillLayoutSelect(); $('size').value = String(size); render();
+  // Lien depuis la vue d'ensemble / une notification : /?camera=ID ouvre directement cette caméra en plein écran.
+  { const q = Number(new URLSearchParams(location.search).get('camera')); if (q && byId.has(q)) openFull(q); }
 })();

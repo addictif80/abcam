@@ -1,11 +1,6 @@
 @extends('layouts.app')
+@section('width','narrow')
 @section('title', 'Utilisateurs')
-@section('bar')
-<header class="bar">
-    <a href="/" class="muted">← Direct</a><strong>Utilisateurs</strong>
-    <span><a class="muted" href="/cameras">Caméras</a> · @if(auth()->user()->isSuperAdmin())<a class="muted" href="/admin/acces">Accès</a> · @endif<form method="post" action="/deconnexion" style="display:inline">@csrf<button class="link">Quitter</button></form></span>
-</header>
-@endsection
 @section('content')
 <h1>Utilisateurs</h1>
 <p class="muted">Le rôle d'un compte de l'annuaire vient de ses groupes (administrateur, utilisateur, lecteur) ; ici vous choisissez les <b>caméras</b> qu'il peut voir, piloter et exporter. Un administrateur voit toutes les caméras. Un lecteur ne pilote ni n'exporte jamais.</p>

@@ -1,11 +1,6 @@
 @extends('layouts.app')
+@section('width','narrow')
 @section('title', 'Analyse par IA')
-@section('bar')
-<header class="bar">
-    <a href="/" class="muted">← Direct</a><strong>Analyse par IA</strong>
-    <span><a class="muted" href="/admin/acces">Accès</a> · <form method="post" action="/deconnexion" style="display:inline">@csrf<button class="link">Quitter</button></form></span>
-</header>
-@endsection
 @section('content')
 <div id="ai" data-cameras='@json($cameras)'>
 <h1>Analyse par IA (1min.ai)</h1>

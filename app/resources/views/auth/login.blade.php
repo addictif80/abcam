@@ -1,4 +1,7 @@
 @extends('layouts.app')
+@section('guest', '1')
+@section('hero')<canvas id="hero" aria-hidden="true"></canvas>@endsection
+@push('scripts')<script type="module" src="{{ \App\Support\Assets::js('scenes/hero.js') }}"></script>@endpush
 @section('title', 'Connexion')
 @section('content')
     <h1>Connexion</h1>

@@ -78,6 +78,7 @@ class PlaybackController extends Controller
         abort_unless($s && CameraAccess::can($request->user(), $s->camera_id, 'view'), $s ? 403 : 404);
         // Chemin relatif attendu, strictement : jamais d'en-tête construit depuis une valeur douteuse.
         abort_unless(preg_match('#^rec/(cam\d{1,6}/\d{8}T\d{6}Z\.mp4)$#', $s->path, $m) === 1, 404);
+        \App\Support\UsageTracker::hit((int) $request->user()->id, (int) $s->camera_id, 'playback');
 
         return response('', 200, [
             'X-Accel-Redirect' => '/_v/'.$m[1], 'Content-Type' => 'video/mp4', 'Cache-Control' => 'private, no-store', 'X-Content-Type-Options' => 'nosniff',

@@ -7,3 +7,4 @@ Schedule::command('nvr:sync-cameras')->everyMinute()->withoutOverlapping(5);
 // à la fin du service, ce qui interrompait la synchronisation avant qu'elle n'aboutisse.
 Schedule::command('nvr:house-mode')->everyMinute()->withoutOverlapping(5);               // filet de sécurité : le service nvr-notifier suit aussi le planning
 Schedule::command('nvr:push-cleanup')->dailyAt('04:10');
+Schedule::command('nvr:stats-rollup')->everyTenMinutes()->withoutOverlapping(5);          // avant la purge de rétention : les cumuls survivent aux événements

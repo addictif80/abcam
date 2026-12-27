@@ -14,7 +14,7 @@ class Camera extends Model
 
     protected function casts(): array
     {
-        return ['enabled' => 'boolean', 'record_audio' => 'boolean', 'capabilities' => 'array', 'record_schedule' => 'array', 'detect' => 'array', 'mode_profiles' => 'array', 'ai' => 'array', 'last_seen_at' => 'datetime'];
+        return ['enabled' => 'boolean', 'record_audio' => 'boolean', 'capabilities' => 'array', 'record_schedule' => 'array', 'detect' => 'array', 'mode_profiles' => 'array', 'ai' => 'array', 'site' => 'array', 'last_seen_at' => 'datetime'];
     }
 
     public function setCredentials(string $username, string $password): void
