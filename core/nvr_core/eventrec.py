@@ -8,6 +8,7 @@ import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+from . import integrity
 from .db import Db, to_db
 from .storage import volume_ready
 
@@ -80,4 +81,5 @@ class EventRecorder:
                 return
             self.db.execute("INSERT INTO segments (camera_id, start_at, end_at, path, size, has_audio, locked) VALUES (?,?,?,?,?,0,0)",
                             (cam, to_db(s), to_db(e), rel, dest.stat().st_size))
+            integrity.record("segment", rel)
             self.stats["segments"] += 1

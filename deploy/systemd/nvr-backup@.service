@@ -1,0 +1,37 @@
+[Unit]
+Description=NVR sauvegarde hors site : %i
+After=network-online.target mariadb.service
+Wants=network-online.target
+ConditionPathExists=/etc/nvr/backup.env
+
+[Service]
+Type=oneshot
+User=nvr-backup
+Group=nvr-backup
+SupplementaryGroups=nvr-stream nvr-secrets
+Environment=NVR_DB=mysql:socket=/run/mysqld/mysqld.sock,user=nvr-backup,db=nvr
+Environment=NVR_STORAGE_ROOT=/mnt/nvr
+Environment=HOME=/var/lib/nvr/backup-work
+ExecStart=/opt/nvr/venv/bin/python -m nvr_core.backup %i
+UMask=0027
+# Une sauvegarde ne doit jamais gêner l'enregistrement : priorité la plus basse, disque en « inactif ».
+Nice=15
+IOSchedulingClass=idle
+CPUQuota=60%
+TimeoutStartSec=12h
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+CapabilityBoundingSet=
+# Lecture seule sur les enregistrements et la configuration : ce service ne peut RIEN y modifier ni supprimer.
+ReadOnlyPaths=/mnt/nvr /etc/nvr
+ReadWritePaths=/var/lib/nvr/backup /var/lib/nvr/backup-work /var/lib/nvr/backup-req
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6

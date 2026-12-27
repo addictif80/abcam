@@ -21,6 +21,7 @@ from .patrol import PatrolRunner, parse_plan
 from .recorder import RecorderManager, parse_cfg
 from .detector import MotionManager
 from . import ai as aimod
+from . import integrity as integritymod
 from .light import LightError, LightService
 from . import ldapdir, media
 from .events import EventManager
@@ -45,6 +46,7 @@ class Config:
         self.segment_s = max(2, min(600, int(os.environ.get("NVR_SEGMENT_SECONDS", "60"))))
         self.ring_dir = os.environ.get("NVR_RING_DIR", "/run/nvr-core/ring")
         # Fournisseur d'IA : l'adresse est FIXE en production ; ces deux variables n'existent que pour les essais (serveur simulé local).
+        self.integrity_key = os.environ.get("NVR_INTEGRITY_KEY", "/etc/nvr/secrets/integrity.key")      # clé du journal d'intégrité (hors base) ; absente → intégrité désactivée, jamais bloquant
         self.ai_base_url = os.environ.get("NVR_AI_BASE_URL", aimod.BASE_URL)
         self.ai_verify_tls = os.environ.get("NVR_AI_VERIFY_TLS", "1") != "0"
 
@@ -107,6 +109,8 @@ class Service:
         self.syncer = Syncer(self.g2)
         self.cams: dict[int, dict] = {}              # caméras connues par la dernière synchro (identifiants en mémoire seulement)
         self.light = LightService()
+        ikey = integritymod.load_key(cfg.integrity_key) if self.db else None
+        integritymod.install(integritymod.Integrity(self.db, cfg.storage_root, ikey) if (ikey and self.db) else None)
         self.light = LightService()
         self.onvif: dict[int, tuple] = {}            # id -> (signature, client)
         self.last_manual: dict[int, float] = {}      # dernière commande manuelle par caméra (suspend les patrouilles)

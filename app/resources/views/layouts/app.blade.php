@@ -37,7 +37,7 @@
     $on = fn (string $p) => $p === '/' ? request()->is('/') : request()->is(ltrim($p, '/'), ltrim($p, '/').'/*');
     $main = [['/', 'Direct', 'live'], ['/vue', 'Vue d\'ensemble', 'site'], ['/lecture', 'Relecture', 'play'], ['/evenements', 'Événements', 'events'], ['/statistiques', 'Statistiques', 'stats']];
     $admin = $u->isAdmin() ? [['/cameras', 'Caméras', 'cam'], ['/modes', 'Modes', 'home'], ['/utilisateurs', 'Utilisateurs', 'users']] : [];
-    if ($u->isSuperAdmin()) { $admin[] = ['/admin/ia', 'Analyse par IA', 'ai']; $admin[] = ['/admin/acces', 'Accès et annuaire', 'shield']; }
+    if ($u->isSuperAdmin()) { $admin[] = ['/admin/ia', 'Analyse par IA', 'ai']; $admin[] = ['/admin/sauvegarde', 'Sauvegarde', 'backup']; $admin[] = ['/admin/acces', 'Accès et annuaire', 'shield']; }
     $acct = [['/notifications', 'Notifications', 'bell'], ['/compte', 'Mon compte', 'user']];
     $tabs = [['/', 'Direct', 'live'], ['/lecture', 'Relecture', 'play'], ['/evenements', 'Événements', 'events'], ['/statistiques', 'Stats', 'stats']];
     $roleLabel = $u->isSuperAdmin() ? 'Super-administrateur' : ['admin' => 'Administrateur', 'user' => 'Utilisateur', 'viewer' => 'Lecture seule'][$u->role] ?? $u->role;

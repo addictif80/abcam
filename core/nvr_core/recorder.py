@@ -13,6 +13,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from . import retention, schedule
+from . import integrity
 from .db import Db, to_db
 from .storage import volume_ready
 
@@ -193,6 +194,7 @@ class RecorderManager:
             return
         self.db.execute("INSERT INTO segments (camera_id, start_at, end_at, path, size, has_audio, locked) VALUES (?,?,?,?,?,?,0)",
                         (cam_id, to_db(start), to_db(start + timedelta(seconds=max(duration, 0.1))), rel, f.stat().st_size, 1 if audio else 0))
+        integrity.record("segment", rel)                      # empreinte + journal chaîné (jamais bloquant)
         # Le premier segment après un (re)démarrage contient parfois plus de contenu que de temps réel (tampon de go2rtc) : on rogne sa fin au début
         # de celui-ci pour que la timeline ne contienne jamais deux segments se chevauchant.
         self.db.execute("UPDATE segments SET end_at = ? WHERE camera_id = ? AND start_at < ? AND end_at > ?", (to_db(start), cam_id, to_db(start), to_db(start)))

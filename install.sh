@@ -26,15 +26,16 @@ apt-get update
 apt-get install -y --no-install-recommends \
   nginx mariadb-server ffmpeg git curl ca-certificates openssl unzip rsync \
   php8.4-fpm php8.4-cli php8.4-mysql php8.4-mbstring php8.4-xml php8.4-curl php8.4-intl php8.4-zip php8.4-bcmath \
-  composer python3 python3-venv python3-pip nftables fail2ban iproute2 tzdata
+  composer python3 python3-venv python3-pip nftables fail2ban iproute2 tzdata restic openssh-client
 
 # --- Utilisateurs système (un par service) -------------------------------------
 log "Utilisateurs et groupes"
 for g in nvr-secrets nvr-stream; do getent group "$g" >/dev/null || groupadd --system "$g"; done
-for u in nvr-web nvr-core nvr-go2rtc; do
+for u in nvr-web nvr-core nvr-go2rtc nvr-backup; do
   id "$u" >/dev/null 2>&1 || useradd --system --no-create-home --shell /usr/sbin/nologin --user-group "$u"
 done
 usermod -aG nvr-secrets,nvr-core nvr-web; usermod -aG nvr-secrets,nvr-stream nvr-core; usermod -aG nvr-stream www-data
+usermod -aG nvr-secrets,nvr-stream nvr-backup      # lecture seule des enregistrements, de la configuration et des clés (sauvegarde)
 
 install -d -m 0750 -o root -g nvr-secrets /etc/nvr /etc/nvr/secrets
 install -d -m 0750 -o root -g nvr-secrets /etc/nvr/secrets/keys
@@ -43,11 +44,20 @@ if [ ! -f /etc/nvr/secrets/keys/k1.key ]; then
   (umask 077; head -c 32 /dev/urandom > /etc/nvr/secrets/keys/k1.key)
   chown root:nvr-secrets /etc/nvr/secrets/keys/k1.key; chmod 0640 /etc/nvr/secrets/keys/k1.key
 fi
+# Clé du journal d'intégrité des enregistrements (HMAC) : hors base, créée une fois, jamais remplacée. Perdue, elle rend le journal invérifiable.
+if [ ! -f /etc/nvr/secrets/integrity.key ]; then
+  (umask 077; head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > /etc/nvr/secrets/integrity.key)
+  chown root:nvr-secrets /etc/nvr/secrets/integrity.key; chmod 0640 /etc/nvr/secrets/integrity.key
+fi
 install -d -m 0750 -o root -g root /etc/nvr/tls
 install -d -m 0755 /opt/nvr
 install -d -m 0750 -o nvr-web -g nvr-web /var/lib/nvr/pending /var/lib/nvr/setup
 install -d -m 0750 -o nvr-core -g nvr-stream /var/lib/nvr/go2rtc
 chgrp nvr-web /var/lib/nvr; chmod 0751 /var/lib/nvr
+# Sauvegarde : l'état est lisible par le panneau (jamais de secret dedans) ; le travail (export de la base) est privé ; les demandes du panneau sont déposées dans backup-req.
+install -d -m 2750 -o nvr-backup -g nvr-web /var/lib/nvr/backup
+install -d -m 0700 -o nvr-backup -g nvr-backup /var/lib/nvr/backup-work
+install -d -m 2770 -o nvr-web -g nvr-backup /var/lib/nvr/backup-req
 
 # --- Code ---------------------------------------------------------------------
 log "Code ($REF)"
@@ -156,6 +166,10 @@ GRANT SELECT ON nvr.settings TO 'nvr-core'@'localhost';
 GRANT SELECT, INSERT, UPDATE, DELETE ON nvr.segments TO 'nvr-core'@'localhost';
 GRANT SELECT, INSERT, UPDATE, DELETE ON nvr.events TO 'nvr-core'@'localhost';
 GRANT SELECT, UPDATE, DELETE ON nvr.exports TO 'nvr-core'@'localhost';
+GRANT SELECT, INSERT ON nvr.integrity_log TO 'nvr-core'@'localhost';
+CREATE USER IF NOT EXISTS 'nvr-backup'@'localhost' IDENTIFIED VIA unix_socket;
+REVOKE ALL PRIVILEGES, GRANT OPTION FROM 'nvr-backup'@'localhost';
+GRANT SELECT, SHOW VIEW, TRIGGER, EVENT ON nvr.* TO 'nvr-backup'@'localhost';
 GRANT SELECT, INSERT, UPDATE ON nvr.ai_usage TO 'nvr-core'@'localhost';
 GRANT SELECT, INSERT, DELETE ON nvr.ai_log TO 'nvr-core'@'localhost';
 GRANT SELECT, INSERT, UPDATE ON nvr.ai_state TO 'nvr-core'@'localhost';
@@ -229,6 +243,14 @@ rm -f /var/lib/nvr/go2rtc/go2rtc.yaml   # ancien format
 for f in "$SRC"/deploy/systemd/*; do install -m 0644 "$f" /etc/systemd/system/; done
 systemctl daemon-reload
 systemctl enable --now go2rtc nvr-core nvr-queue nvr-notifier nvr-scheduler.timer nvr-apply.path >/dev/null
+# Sauvegarde hors site : minuteries actives ; sans /etc/nvr/backup.env (créé par `setup`) les services ne font rien (ConditionPathExists).
+systemctl enable --now nvr-backup.timer nvr-backup-check.timer nvr-backup-restore.timer nvr-backup-verify.timer nvr-backup-req.path >/dev/null
+# Référence initiale du journal d'intégrité : inscrit les fichiers déjà présents (idempotent ; en arrière-plan, priorité minimale, pas de blocage de l'installation).
+if [ -f /etc/nvr/secrets/integrity.key ] && ! systemctl is-active --quiet nvr-integrity-baseline 2>/dev/null; then
+  systemd-run --quiet --unit=nvr-integrity-baseline --uid=nvr-core --gid=nvr-core -p SupplementaryGroups="nvr-secrets nvr-stream" -p Nice=15 -p IOSchedulingClass=idle \
+    -E NVR_DB="mysql:socket=/run/mysqld/mysqld.sock,user=nvr-core,db=nvr" -E NVR_STORAGE_ROOT="$STORAGE" \
+    /opt/nvr/venv/bin/python -c 'import os; from nvr_core import integrity as i; from nvr_core.db import Db; k=i.load_key("/etc/nvr/secrets/integrity.key"); n=i.Integrity(Db(os.environ["NVR_DB"]), os.environ["NVR_STORAGE_ROOT"], k).baseline() if k else 0; print("référence initiale :", n, "fichiers")' >/dev/null 2>&1 || true
+fi
 [ "$GO2RTC_CHANGED" = 0 ] || systemctl restart go2rtc
 # Le code Python/PHP vient d'être mis à jour : les services déjà lancés gardent l'ancien en mémoire, on les relance.
 systemctl restart nvr-core nvr-queue nvr-notifier

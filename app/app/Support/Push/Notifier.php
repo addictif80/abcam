@@ -153,6 +153,25 @@ final class Notifier
         return $n;
     }
 
+    /**
+     * Alerte système (sauvegarde, intégrité) à TOUS les administrateurs, quelles que soient leurs préférences de caméra et heures calmes : c'est de la sécurité.
+     * Dédoublonnée par `$key` pendant `$hours` heures pour ne pas harceler. @return int notifications mises en file
+     */
+    public function alertAdmins(string $title, string $body, string $url, string $key, int $hours = 12): int
+    {
+        if (! \Illuminate\Support\Facades\Cache::add('alert:'.sha1($key), 1, $hours * 3600)) {
+            return 0;
+        }
+        $n = 0;
+        foreach (User::whereIn('role', ['admin'])->get() as $u) {
+            if (! $u->isDisabled()) {
+                $n += $this->queue($u->id, ['title' => $title, 'body' => $body, 'tag' => 'sys-'.substr(sha1($key), 0, 8), 'renotify' => true, 'ts' => $this->now()->getTimestamp(), 'url' => $url], 3600);
+            }
+        }
+
+        return $n;
+    }
+
     /** @return int nombre de notifications mises en file */
     public function handle(object $event): int
     {

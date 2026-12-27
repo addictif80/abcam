@@ -7,6 +7,7 @@ import subprocess
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+from . import integrity
 from .db import Db, from_db, to_db
 from .storage import volume_ready
 
@@ -22,6 +23,7 @@ def _unlink(root: Path, rel: str) -> bool:
         if root.resolve() not in real.parents:
             return False
         p.unlink()
+        integrity.note_deleted(rel)                  # suppression LÉGITIME inscrite au journal : un fichier qui disparaît sans cette trace est signalé
         return True
     except FileNotFoundError:
         return True
@@ -108,5 +110,6 @@ def reconcile(db: Db, root: str, now: datetime, require_mount: bool = True, grac
             start = datetime.strptime(m.group(2), "%Y%m%dT%H%M%SZ").replace(tzinfo=timezone.utc)
             db.execute("INSERT INTO segments (camera_id, start_at, end_at, path, size, locked) VALUES (?,?,?,?,?,0)",
                        (int(m.group(1)), to_db(start), to_db(start + timedelta(seconds=dur)), rel, st.st_size))
+            integrity.record("segment", rel)
             out["indexed"] += 1
     return out

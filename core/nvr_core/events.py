@@ -11,6 +11,7 @@ import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+from . import integrity
 from .db import Db, from_db, to_db
 from .motion import DetectCfg, confidence
 from . import media
@@ -162,6 +163,7 @@ class EventManager:
             return False
         ok_thumb = _run([self.ffmpeg, "-hide_banner", "-loglevel", "error", "-y", "-i", str(self.root / img), "-vf", "scale=320:-2", "-q:v", "5", str(self.root / thumb)], 20)
         self.db.execute("UPDATE events SET image_path = ?, thumb_path = ? WHERE id = ?", (img, thumb if ok_thumb else None, eid))
+        integrity.record("image", img)
         self._draw_box(cam, eid, started, img)
         return True
 
@@ -177,6 +179,7 @@ class EventManager:
             vf = f"drawbox=x=iw*{x:.4f}:y=ih*{y:.4f}:w=iw*{w:.4f}:h=ih*{h:.4f}:color=red@0.95:t=max(3\\,iw/320)"
             if _run([self.ffmpeg, "-hide_banner", "-loglevel", "error", "-y", "-i", str(self.root / img), "-vf", vf, "-q:v", "3", str(self.root / out)], 20) and (self.root / out).is_file():
                 self.db.execute("UPDATE events SET bbox_image_path = ? WHERE id = ?", (out, eid))
+                integrity.record("image", out)
         except Exception:  # noqa: BLE001 — un cadre manquant n'annule jamais l'événement
             log.exception("cadre de l'événement %s", eid)
 
@@ -204,6 +207,7 @@ class EventManager:
             ok = media.build_mp4(files, w0, w1, self.root / out, self.ffmpeg, 120)
             if ok and (self.root / out).exists() and (self.root / out).stat().st_size > 0:
                 self.db.execute("UPDATE events SET clip_path = ? WHERE id = ?", (out, eid))
+                integrity.record("clip", out)
                 self.stats["clips"] += 1
                 # Secours : pas d'image prise à la détection → on l'extrait du clip (fichier local, sans go2rtc), à l'instant du début de l'événement
                 if not self.db.one("SELECT image_path FROM events WHERE id = ?", (eid,))["image_path"]:

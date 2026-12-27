@@ -1,0 +1,11 @@
+[Unit]
+Description=Sauvegarde hors site quotidienne (puis contrôle d'intégrité local)
+
+[Timer]
+OnCalendar=*-*-* 03:20:00
+RandomizedDelaySec=20min
+Persistent=true
+Unit=nvr-backup@run.service
+
+[Install]
+WantedBy=timers.target

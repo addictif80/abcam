@@ -11,6 +11,10 @@ return [
     // Dossier de dépôt des demandes pour l'assistant root (unité nvr-apply.path).
     'pending_dir' => env('NVR_PENDING_DIR', '/var/lib/nvr/pending'),
 
+    // Sauvegarde hors site : état écrit par le service nvr-backup (lecture seule ici) et dépôt des demandes (unité nvr-backup-req.path).
+    'backup_status_file' => env('NVR_BACKUP_STATUS_FILE', '/var/lib/nvr/backup/status.json'),
+    'backup_request_dir' => env('NVR_BACKUP_REQUEST_DIR', '/var/lib/nvr/backup-req'),
+
     // Stockage vidéo : rien n'est écrit si ce point n'est pas un montage valide portant le témoin.
     'storage_root' => env('NVR_STORAGE_ROOT', '/mnt/nvr'),
     'storage_marker' => '.nvr-volume',
