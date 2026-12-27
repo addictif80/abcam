@@ -93,6 +93,11 @@ Route::middleware([EnsureInstalled::class])->group(function () {
             Route::post('/presets/{preset}/repos', 'setRest')->whereNumber('preset');
             Route::get('/presets/{preset}/thumb', 'thumb')->whereNumber('preset');
         });
+        Route::prefix('light')->controller(\App\Http\Controllers\LightController::class)->group(function () {
+            Route::get('/{camera}/info', 'info')->whereNumber('camera')->middleware('throttle:60,1,light-info:');
+            Route::post('/{camera}/lumiere', 'light')->whereNumber('camera')->middleware('throttle:30,1,light-set:');
+            Route::post('/{camera}/sirene', 'siren')->whereNumber('camera')->middleware('throttle:10,1,siren-set:');
+        });
         Route::prefix('ptz')->controller(\App\Http\Controllers\PatrolController::class)->group(function () {
             Route::get('/{camera}/patrols', 'index');
             Route::post('/{camera}/patrols', 'save')->middleware('throttle:30,1,patrol-save:');

@@ -21,6 +21,15 @@
             <p id="ptzerr" class="err" style="width:100%;margin:0;background:#000a;padding:.3rem .5rem;border-radius:.4rem"></p>
             <div id="pad" class="pad" hidden aria-label="Joystick" role="application"><div id="knob" class="knob"></div></div>
             <div id="zoombtns" class="zoombtns" hidden><button id="zin" class="sec" type="button" aria-label="Zoom avant">＋</button><button id="zout" class="sec" type="button" aria-label="Zoom arrière">－</button></div>
+            <div id="lightbox" class="presetbox" hidden>
+                <div class="row"><strong style="flex:2">Lumière et sirène</strong><span id="lightmsg" class="muted" aria-live="polite"></span></div>
+                <div class="row" style="gap:.4rem;margin-top:.4rem">
+                    <button id="lton" class="sec sm" type="button" hidden style="margin:0"><svg class="ic"><use href="#i-light"/></svg><span id="ltlabel">Allumer la lumière</span></button>
+                    <select id="ltdur" aria-label="Extinction automatique" hidden style="width:auto"><option value="60">1 min</option><option value="120" selected>2 min</option><option value="300">5 min</option><option value="600">10 min</option><option value="900">15 min</option></select>
+                    <button id="siren" class="sec sm danger" type="button" hidden style="margin:0"><svg class="ic"><use href="#i-siren"/></svg><span id="sirenlabel">Sirène</span></button>
+                </div>
+                <div class="muted" style="font-size:.76rem;margin-top:.3rem">Extinction automatique garantie. Chaque commande est inscrite au journal.</div>
+            </div>
             <div id="presetbox" class="presetbox" hidden>
                 <div class="row"><button id="psave" class="sec sm" type="button">Mémoriser la position</button><button id="pmanage" class="sec sm" type="button">Gérer</button></div>
                 <form id="pform" class="row" hidden><input id="pname" maxlength="40" placeholder="Nom de la position" autocomplete="off"><button class="sm" style="margin:0">OK</button></form>

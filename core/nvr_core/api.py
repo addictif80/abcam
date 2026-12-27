@@ -21,6 +21,7 @@ from .patrol import PatrolRunner, parse_plan
 from .recorder import RecorderManager, parse_cfg
 from .detector import MotionManager
 from . import ai as aimod
+from .light import LightError, LightService
 from . import ldapdir, media
 from .events import EventManager
 from .eventrec import EventRecorder
@@ -105,6 +106,8 @@ class Service:
         self.g2 = g2 or Go2rtc(cfg.go2rtc_sock)
         self.syncer = Syncer(self.g2)
         self.cams: dict[int, dict] = {}              # caméras connues par la dernière synchro (identifiants en mémoire seulement)
+        self.light = LightService()
+        self.light = LightService()
         self.onvif: dict[int, tuple] = {}            # id -> (signature, client)
         self.last_manual: dict[int, float] = {}      # dernière commande manuelle par caméra (suspend les patrouilles)
         self.patrols = PatrolRunner(self)
@@ -200,6 +203,25 @@ class Service:
             cur = (sig, OnvifClient(sig[0], sig[1], sig[2], sig[3]))
             self.onvif[cid] = cur
         return cur[1]
+
+    def light_api(self, cid: int, what: str, method: str, body: dict):
+        """Lumière / sirène : { "on": bool, "seconds": int } ; réponses courtes, jamais le texte d'une erreur de la bibliothèque."""
+        cam = self.cams.get(cid)
+        if not cam:
+            return 404, {"error": "inconnue"}
+        try:
+            if what == "info" and method == "GET":
+                return 200, self.light.info(cid, cam, force=bool(body.get("force")))
+            if method != "POST" or not isinstance(body.get("on"), bool):
+                return 400, {"error": "requête invalide"}
+            sec = body.get("seconds")
+            sec = sec if isinstance(sec, int) and not isinstance(sec, bool) else None
+            r = self.light.set_light(cid, cam, body["on"], sec) if what == "light" else self.light.siren(cid, cam, body["on"], sec)
+            if body["on"]:
+                self.last_ptz[cid] = time.time()          # la lumière change l'image : la détection de mouvement fait une pause, comme pour un mouvement PTZ
+            return 200, {"ok": True, **r}
+        except LightError as e:
+            return (200 if what == "info" else 502), {"ok": False, "code": e.code}
 
     def ptz(self, cid: int, action: str, method: str, body: dict):
         cl = self._client(cid)
@@ -370,6 +392,9 @@ class Service:
             m = re.match(r"^/export/(\d{1,9})$", path)
             if method == "POST" and m:
                 return self.export_start(int(m.group(1)))
+            m = re.match(r"^/light/(\d{1,6})/(info|light|siren)$", path)
+            if m:
+                return self.light_api(int(m.group(1)), m.group(2), method, body)
             m = re.match(r"^/ptz/(\d{1,6})/([a-z/]{2,16})$", path)
             if m:
                 return self.ptz(int(m.group(1)), m.group(2), method, body)

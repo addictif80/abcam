@@ -132,7 +132,35 @@
     ptzInfo = r.data; const c = r.data.caps;
     $('pad').hidden = !c.pan_tilt; $('zoombtns').hidden = !c.zoom; $('presetbox').hidden = !c.presets;
     $('ptz').hidden = !(c.pan_tilt || c.zoom || c.presets || r.data.error); $('ptztoggle').hidden = $('ptz').hidden; renderPresets(); loadPatrols();
+    loadLight(id);
   }
+  // ---- Lumière et sirène (caméras Tapo) : n'apparaissent que si la caméra confirme la fonction ----
+  let lightCam = null, lightOn = false, sirenOn = false, lightTimer = null, sirenTimer = null;
+  const lmsg = (t) => { $('lightmsg').textContent = t || ''; };
+  async function loadLight(id) {
+    lightCam = id; $('lightbox').hidden = true; lmsg('');
+    const r = await api('GET', '/light/' + id + '/info'); if (!r.ok || lightCam !== id) return;
+    const d = r.data; if (!d.available) return;
+    lightOn = d.on === true; sirenOn = false;
+    $('lton').hidden = !d.light; $('ltdur').hidden = !d.light; $('siren').hidden = !d.siren; $('lightbox').hidden = false; paintLight();
+    $('ptz').hidden = false; $('ptztoggle').hidden = false;                                  // une caméra fixe avec projecteur affiche quand même ses commandes
+  }
+  function paintLight() { $('ltlabel').textContent = lightOn ? 'Éteindre la lumière' : 'Allumer la lumière'; $('lton').setAttribute('aria-pressed', lightOn ? 'true' : 'false'); $('sirenlabel').textContent = sirenOn ? 'Arrêter la sirène' : 'Sirène'; }
+  async function lightCmd(what, on, seconds) {
+    const id = lightCam; if (!id) return null; lmsg('…');
+    const r = await api('POST', '/light/' + id + '/' + (what === 'light' ? 'lumiere' : 'sirene'), { on, seconds });
+    if (!r.ok) { lmsg(r.data.message || 'Commande refusée.'); return null; }
+    lmsg(''); return r.data;
+  }
+  $('lton').addEventListener('click', async () => {
+    const want = !lightOn; const r = await lightCmd('light', want, want ? Number($('ltdur').value) : null); if (!r) return;
+    lightOn = want; clearTimeout(lightTimer); if (want) lightTimer = setTimeout(() => { lightOn = false; paintLight(); }, (r.off_in || 0) * 1000); paintLight(); if (want) lmsg('Extinction automatique dans ' + Math.round((r.off_in || 0) / 60 * 10) / 10 + ' min');
+  });
+  $('siren').addEventListener('click', async () => {
+    if (!sirenOn && !confirm('Déclencher la sirène de la caméra (15 secondes) ?')) return;
+    const want = !sirenOn; const r = await lightCmd('siren', want, want ? 15 : null); if (!r) return;
+    sirenOn = want; clearTimeout(sirenTimer); if (want) sirenTimer = setTimeout(() => { sirenOn = false; paintLight(); }, (r.off_in || 15) * 1000); paintLight();
+  });
   function renderPresets() {
     const box = $('plist'); box.replaceChildren(); if (!ptzInfo) return;
     ptzInfo.presets.forEach((p) => {
@@ -244,6 +272,7 @@
   $('ptztoggle').addEventListener('click', () => { $('ptz').classList.toggle('collapsed'); ptzEnd(); });
   function closeFull() {
     fullId = null;
+    lightCam = null; $('lightbox').hidden = true; clearTimeout(lightTimer); clearTimeout(sirenTimer);
     ptzEnd(); ptzCam = null; $('ptz').hidden = true; $('ptztoggle').hidden = true; $('ptz').classList.remove('collapsed');
     if (fullPlayer) { fullPlayer.stop(); fullPlayer = null; }
     $('full').hidden = true;

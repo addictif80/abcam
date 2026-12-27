@@ -1,5 +1,6 @@
 """Diagnostic ONVIF d'une caméra : montre ce qu'elle répond réellement (services, profils, capacités PTZ).
 Usage (en root sur la VM) :  /opt/nvr/venv/bin/python -m nvr_core.diag 192.168.1.118 [port-onvif]
+Avec --light : sonde la lumière / le projecteur / la sirène par le protocole Tapo (lecture seule, aucune commande d'allumage).
 Le compte caméra est demandé au clavier (jamais en argument ni dans l'historique du shell).
 Par défaut AUCUNE commande de mouvement n'est envoyée. Avec --move : après confirmation, un très court mouvement (0,5 s) puis un arrêt,
 et la réponse brute de la caméra (utile quand le joystick ne fait rien)."""
@@ -19,6 +20,7 @@ def show(title: str, cl: OnvifClient, n: int = 1800) -> None:
 def main() -> int:
     args = [a for a in sys.argv[1:] if not a.startswith("--")]
     move = "--move" in sys.argv
+    light = "--light" in sys.argv
     if not args:
         print(__doc__)
         return 2
@@ -34,6 +36,20 @@ def main() -> int:
         except OnvifError as e:
             print(f"✘ {title} : {e}")
         show(title, cl)
+    if light:
+        print("--- Protocole Tapo (lecture seule) ---")
+        try:
+            from pytapo import Tapo
+            t = Tapo(ip, user, pwd, redactConfidentialInformation=True, printWarnInformation=False)
+        except Exception as e:  # noqa: BLE001
+            print(f"✘ connexion Tapo impossible : {type(e).__name__} : {str(e)[:200].replace(pwd, '***')}")
+        else:
+            for title, fn in (("lumière blanche (état forcé)", lambda: t.getForceWhitelampState()), ("projecteur (capacité)", lambda: t.getFloodlightCapability()),
+                              ("veilleuse (état)", lambda: t.getNightlightStatus()), ("alarme / sirène (configuration)", lambda: t.getAlarmConfig()), ("lumière : configuration", lambda: t.getWhitelampConfig())):
+                try:
+                    print(f"✔ {title} : {str(fn())[:400]}")
+                except Exception as e:  # noqa: BLE001
+                    print(f"✘ {title} : {type(e).__name__} : {str(e)[:160].replace(pwd, '***')}")
     if move:
         if input("La caméra va bouger brièvement (0,5 s vers la droite puis arrêt). Continuer ? [o/N] ").strip().lower() != "o":
             return 0
