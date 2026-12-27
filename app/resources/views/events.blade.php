@@ -28,6 +28,7 @@
         </div>
         <div class="fullbar" style="flex-wrap:wrap;gap:.4rem">
             <span id="evtitle" style="flex:1 1 100%"></span>
+            <span id="evai" class="muted" style="flex:1 1 100%" hidden></span>
             <button id="evprev" class="sec sm" type="button">‹ Plus ancien</button>
             <button id="evnext" class="sec sm" type="button">Plus récent ›</button>
             <button id="evclipbtn" class="sec sm" type="button">Clip</button>

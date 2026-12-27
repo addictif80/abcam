@@ -71,6 +71,12 @@ Route::middleware([EnsureInstalled::class])->group(function () {
             Route::post('/smtp/test', 'testSmtp')->middleware('throttle:5,1,adm-smtp-test:');
             Route::post('/politique', 'savePolicy')->middleware('throttle:20,1,adm-policy:');
         });
+        Route::middleware('super')->prefix('admin/ia')->controller(\App\Http\Controllers\AiAdminController::class)->group(function () {
+            Route::get('/', 'page');
+            Route::post('/reglages', 'save')->middleware('throttle:20,1,adm-ai-save:');
+            Route::post('/test', 'test')->middleware('throttle:6,1,adm-ai-test:');
+            Route::post('/cameras/{camera}', 'camera')->whereNumber('camera')->middleware('throttle:30,1,adm-ai-cam:');
+        });
         Route::get('/', [\App\Http\Controllers\LiveController::class, 'index']);
         Route::get('/live/layouts', [\App\Http\Controllers\LiveController::class, 'layouts']);
         Route::post('/live/layouts', [\App\Http\Controllers\LiveController::class, 'save'])->middleware('throttle:30,1,layout-save:');

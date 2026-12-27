@@ -6,7 +6,7 @@ R="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 : "${NVR_GO2RTC_BIN:?}"; : "${NVR_PY:?}"
 W="$(mktemp -d)"; export W
 FPM_BIN="$(ls /usr/sbin/php-fpm* | head -1)"
-cleanup() { for f in queue notifier; do [ -f "$W/$f.pid" ] && kill "$(cat "$W/$f.pid")" 2>/dev/null || true; done; pkill -f "$W/push" 2>/dev/null || true; [ -f "$W/core.pid" ] && kill "$(cat "$W/core.pid")" 2>/dev/null || true; ip addr del 192.168.77.5/32 dev lo 2>/dev/null || true; ip addr del 192.168.77.6/32 dev lo 2>/dev/null || true; nginx -s stop -c "$W/nginx.conf" >/dev/null 2>&1 || true; [ -f "$W/fpm.pid" ] && kill "$(cat "$W/fpm.pid")" 2>/dev/null || true; kill $(jobs -p) 2>/dev/null || true; pkill -f "$W/" 2>/dev/null || true; }
+cleanup() { for f in queue notifier; do [ -f "$W/$f.pid" ] && kill "$(cat "$W/$f.pid")" 2>/dev/null || true; done; pkill -f "$W/push" 2>/dev/null || true; pkill -f "$W/ai" 2>/dev/null || true; [ -f "$W/core.pid" ] && kill "$(cat "$W/core.pid")" 2>/dev/null || true; ip addr del 192.168.77.5/32 dev lo 2>/dev/null || true; ip addr del 192.168.77.6/32 dev lo 2>/dev/null || true; nginx -s stop -c "$W/nginx.conf" >/dev/null 2>&1 || true; [ -f "$W/fpm.pid" ] && kill "$(cat "$W/fpm.pid")" 2>/dev/null || true; kill $(jobs -p) 2>/dev/null || true; pkill -f "$W/" 2>/dev/null || true; }
 trap cleanup EXIT
 mkdir -p "$W/keys" "$W/tls" "$W/vol/rec" /run/php
 echo x > "$W/vol/.nvr-volume"
@@ -15,8 +15,13 @@ ip addr add 192.168.77.5/32 dev lo; ip addr add 192.168.77.6/32 dev lo
 echo '{"scan_subnets": ["192.168.77.0/24"]}' > "$W/runtime.json"
 
 # Application (SQLite, sessions fichiers)
+if [ "${E2E_AI:-0}" = "1" ]; then   # fournisseur 1min.ai simulé (tools/ai) ; seul moyen de changer l'adresse du fournisseur : cette variable d'essai
+  export NVR_AI_BASE_URL=http://127.0.0.1:8480
+  (setsid python3 "$R/tools/ai/fake_1min.py" --dir "$W/ai" --port 8480 >"$W/ai.log" 2>&1 &)
+  for _ in $(seq 50); do [ -f "$W/ai/ready" ] && break; sleep 0.2; done
+fi
 cd "$R/app"
-if [ "${E2E_PUSH:-0}" = "1" ]; then export NVR_NOTIFY_WINDOW=120 NVR_PUSH_EXTRA_HOSTS=push.test.local NVR_PUSH_VERIFY_TLS=0 no_proxy="push.test.local,${no_proxy:-}" NO_PROXY="push.test.local,${NO_PROXY:-}"; fi
+if [ "${E2E_PUSH:-0}" = "1" ]; then export NVR_NOTIFY_WINDOW=${NVR_NOTIFY_WINDOW:-120} NVR_PUSH_EXTRA_HOSTS=push.test.local NVR_PUSH_VERIFY_TLS=0 no_proxy="push.test.local,${no_proxy:-}" NO_PROXY="push.test.local,${NO_PROXY:-}"; fi
 export NVR_LDAP_RECHECK=${NVR_LDAP_RECHECK:-120} DB_CONNECTION=sqlite DB_DATABASE="$W/db.sqlite" SESSION_DRIVER=file CACHE_STORE=file APP_ENV=local NVR_KEY_DIR="$W/keys" NVR_CORE_SOCKET="$W/core.sock"
 touch "$W/db.sqlite"; php artisan migrate --force -q
 php -r 'require "vendor/autoload.php"; $app=require "bootstrap/app.php"; $app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();

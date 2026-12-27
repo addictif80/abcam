@@ -165,6 +165,7 @@ class EventController extends Controller
             'id' => $r->id, 'camera_id' => $r->camera_id, 'camera' => $r->camera_name, 'type' => $r->type, 'confidence' => $r->confidence, 'source' => $r->source,
             'start' => $iso($r->started_at), 'end' => $iso($r->ended_at), 'has_image' => (bool) $r->image_path, 'has_thumb' => (bool) $r->thumb_path, 'has_clip' => (bool) $r->clip_path,
             'locked' => (bool) $r->locked, 'bbox' => $r->bbox ? json_decode($r->bbox, true) : null,
+            'description' => $r->description, 'labels' => $r->labels ? json_decode($r->labels, true) : null, 'ai' => $r->ai_status, 'ai_model' => $r->ai_model,
         ];
     }
 }

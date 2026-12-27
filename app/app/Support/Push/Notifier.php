@@ -31,6 +31,9 @@ final class Notifier
 
     public const IMAGE_WAIT = 6;
 
+    /** Attente maximale de l'analyse par IA (secondes) : au-delà, l'événement est notifié tel quel (« mouvement »). L'IA ne retarde jamais une alerte de plus que cela. */
+    public const AI_WAIT = 12;
+
     private const LABELS = ['motion' => 'Mouvement détecté', 'person' => 'Personne détectée', 'vehicle' => 'Véhicule détecté', 'animal' => 'Animal détecté', 'package' => 'Colis détecté'];
 
     private function now(): CarbonImmutable
@@ -48,6 +51,21 @@ final class Notifier
         return array_key_exists((string) $event->type, Prefs::TYPES) ? (string) $event->type : 'motion';
     }
 
+    /** Types de l'événement : tout ce que l'IA a reconnu (une personne ET un véhicule), sinon son type. @return list<string> */
+    private function typesOf(object $event): array
+    {
+        $labels = ! empty($event->labels) ? (json_decode((string) $event->labels, true) ?: []) : [];
+        $t = array_values(array_filter(array_keys(Prefs::TYPES), fn ($k) => ($labels[$k] ?? false) === true));
+
+        return $t !== [] ? $t : [$this->typeOf($event)];
+    }
+
+    /** L'analyse par IA de cette caméra est-elle active (global + caméra) ? */
+    private function aiActive(Camera $cam): bool
+    {
+        return \App\Support\Ai::cameraActive($cam);
+    }
+
     /** Dernier événement déjà traité. Au premier démarrage on ne notifie pas l'historique. */
     private function lastId(): int
     {
@@ -61,7 +79,7 @@ final class Notifier
     }
 
     /** Raison pour laquelle cette personne ne doit pas être notifiée, ou null. */
-    private function block(User $u, Camera $cam, string $type, ?array $prefs = null): ?string
+    private function block(User $u, Camera $cam, array|string $types, ?array $prefs = null): ?string
     {
         $prefs ??= Prefs::for($u);
         if ($u->isDisabled() || ! UserGuard::valid($u) || ! CameraAccess::can($u, $cam->id, 'view')) {
@@ -76,7 +94,7 @@ final class Notifier
         if (Prefs::inQuiet($prefs['quiet_start'], $prefs['quiet_end'], $this->now()->setTimezone((string) config('nvr.timezone')))) {
             return 'quiet';
         }
-        if (! in_array($type, Prefs::typesFor($prefs, $cam->id), true)) {
+        if (array_intersect((array) $types, Prefs::typesFor($prefs, $cam->id)) === []) {
             return 'type';
         }
 
@@ -119,14 +137,19 @@ final class Notifier
             return 0;                                                       // le mode Maison / Absent coupe les notifications de cette caméra
         }
         $type = $this->typeOf($event);
+        $types = $this->typesOf($event);
         $sent = 0;
+        // L'IA a répondu « rien de reconnu » et l'administrateur a choisi de ne pas notifier ces probables fausses alertes pour cette caméra.
+        if (($event->ai_status ?? null) === 'none' && (\App\Support\Ai::camera(is_array($cam->ai) ? $cam->ai : null)['suppress_none'])) {
+            return 0;
+        }
         foreach (DB::table('push_subscriptions')->distinct()->pluck('user_id') as $uid) {
             $u = User::find($uid);
             if (! $u) {
                 continue;
             }
             $prefs = Prefs::for($u);
-            if ($why = $this->block($u, $cam, $type, $prefs)) {
+            if ($why = $this->block($u, $cam, $types, $prefs)) {
                 if (in_array($why, ['paused', 'quiet'], true)) {
                     $this->log($u->id, $event->id, $cam->id, 'alert', 'skipped:'.$why);
                 }
@@ -143,6 +166,9 @@ final class Notifier
             $pending = $st ? (int) $st->suppressed : 0;                      // détections comptées dans la fenêtre précédente, pas encore résumées : on ne les perd jamais
             DB::table('notification_state')->updateOrInsert(['user_id' => $u->id, 'camera_id' => $cam->id], ['window_until' => $this->now()->addSeconds(self::window())->format('Y-m-d H:i:s'), 'suppressed' => 0, 'last_event_id' => $event->id]);
             $body = self::LABELS[$type].' · '.$started->setTimezone((string) config('nvr.timezone'))->format('H:i').($pending > 0 ? ' (+'.$pending.' avant)' : '');
+            if (! empty($event->description) && ($event->ai_status ?? null) === 'done') {
+                $body .= "\n".$event->description;                                          // description de l'IA : texte brut, jamais interprété
+            }
             $n = $this->queue($u->id, $this->payload($cam, $cam->name, $body, $event, $prefs, $u->id));
             $this->log($u->id, $event->id, $cam->id, 'alert', $n ? 'queued' : 'skipped:no-device');
             $sent += $n;
@@ -160,7 +186,7 @@ final class Notifier
             $u = User::find($st->user_id);
             $cam = Camera::find($st->camera_id);
             $ev = $st->last_event_id ? DB::table('events')->where('id', $st->last_event_id)->first() : null;
-            if ($u && $cam && $ev && ! $this->block($u, $cam, $this->typeOf($ev)) && HouseMode::effective($cam)['notify']) {
+            if ($u && $cam && $ev && ! $this->block($u, $cam, $this->typesOf($ev)) && HouseMode::effective($cam)['notify']) {
                 $n = $st->suppressed;
                 $sent += $this->queue($u->id, $this->payload($cam, $cam->name, $n.' autre'.($n > 1 ? 's' : '').' détection'.($n > 1 ? 's' : '').' sur cette caméra', $ev, Prefs::for($u), $u->id));
                 $this->log($u->id, $ev->id, $cam->id, 'summary', 'queued');
@@ -183,6 +209,9 @@ final class Notifier
             $age = $this->now()->diffInSeconds(CarbonImmutable::parse($e->started_at, 'UTC'), true);
             if ($wantImage && ! $e->image_path && $age < self::IMAGE_WAIT) {
                 break;                                                    // l'image est capturée dans la seconde qui suit la détection
+            }
+            if (($e->ai_status ?? null) === 'pending' && $age < self::AI_WAIT) {
+                break;                                                    // l'IA analyse : on lui laisse quelques secondes, jamais plus (puis alerte « mouvement »)
             }
             $n += $this->handle($e);
             \App\Support\Settings::set('notifier_last_event_id', (string) $e->id);

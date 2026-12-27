@@ -5,6 +5,7 @@ import ipaddress
 import json
 import os
 import re
+import shutil
 import subprocess
 import threading
 import time
@@ -19,6 +20,7 @@ from .onvif import OnvifClient, OnvifError
 from .patrol import PatrolRunner, parse_plan
 from .recorder import RecorderManager, parse_cfg
 from .detector import MotionManager
+from . import ai as aimod
 from . import ldapdir, media
 from .events import EventManager
 from .eventrec import EventRecorder
@@ -41,6 +43,9 @@ class Config:
         self.rtsp_port = int(os.environ.get("NVR_RTSP_PORT", "8554"))
         self.segment_s = max(2, min(600, int(os.environ.get("NVR_SEGMENT_SECONDS", "60"))))
         self.ring_dir = os.environ.get("NVR_RING_DIR", "/run/nvr-core/ring")
+        # Fournisseur d'IA : l'adresse est FIXE en production ; ces deux variables n'existent que pour les essais (serveur simulé local).
+        self.ai_base_url = os.environ.get("NVR_AI_BASE_URL", aimod.BASE_URL)
+        self.ai_verify_tls = os.environ.get("NVR_AI_VERIFY_TLS", "1") != "0"
 
     def allowed_subnets(self) -> list[str]:
         try:
@@ -107,11 +112,15 @@ class Service:
         self.ring = Ring(cfg.ring_dir, cfg.rtsp_port) if self.db else None
         self.events = EventManager(self.db, cfg.storage_root, cfg.require_mount, self._grab_frame, self.ring, cfg.segment_s) if self.db else None
         self.motion = MotionManager(self.events, cfg.rtsp_port, self.last_ptz) if self.events else None
+        self.ai = aimod.AiManager(self.db, self._grab_frame, ffmpeg=shutil.which("ffmpeg") or "ffmpeg") if self.db else None
+        if self.ai:
+            self.events.ai = self.ai
         self.exporter = media.Exporter(self.db, cfg.storage_root, cfg.require_mount) if self.db else None
         self.eventrec = None
         self._modes: dict[int, str] = {}
         if self.rec:
             self.rec.extra_maintenance.append(self.exporter.purge)
+            self.rec.extra_maintenance.append(self.ai.purge_log)
             self.eventrec = EventRecorder(self.db, cfg.storage_root, cfg.require_mount, self.ring, self.rec.effective_mode, can_write=lambda: not self.rec.disk_full)
             self.events.recorder, self.events.mode_of = self.eventrec, self.rec.effective_mode
             self.rec.on_tick += [self.eventrec.step, self._schedule_tick]
@@ -172,6 +181,7 @@ class Service:
             return 400, {"error": "liste invalide"}
         cams = [c for c in cams if isinstance(c, dict) and self.ip_allowed(str(c.get("ip", "")))]
         self.cams = {int(c["id"]): c for c in cams if isinstance(c.get("id"), int) and c.get("enabled", True)}
+        self.ai_raw = body.get("ai") if isinstance(body.get("ai"), dict) else None             # configuration IA (clé en mémoire seulement, comme les identifiants caméras)
         if self.motion:
             self._apply_detection()
         if self.rec:
@@ -263,6 +273,9 @@ class Service:
         ring = {cid for cid, g in cfgs.items() if g.enabled and self.rec.effective_mode(cid) != "continuous"}
         self.ring.apply(ring)
         self.motion.apply(cfgs)
+        if self.ai:
+            g = aimod.parse_global(getattr(self, "ai_raw", None), self.cfg.ai_base_url, self.cfg.ai_verify_tls)
+            self.ai.configure(g, {cid: aimod.parse_cam((self.cams[cid].get("ai") if g.enabled else None), cfgs[cid].zones, cfgs[cid].masks) for cid in cfgs})
 
     def _schedule_tick(self) -> None:
         """Un planning change le mode actif d'une caméra à heure fixe : le tampon glissant suit (démarré hors enregistrement continu)."""
@@ -289,6 +302,18 @@ class Service:
             return 401, {"error": "refused"}
         except ldapdir.Unavailable as e:
             return 503, {"error": str(e)}
+
+    def ai_test(self, body: dict):
+        """Test de connexion du fournisseur d'IA avec les valeurs saisies (clé, modèle) : requête texte minimale, aucune image."""
+        g = aimod.parse_global({**(body or {}), "enabled": True}, self.cfg.ai_base_url, self.cfg.ai_verify_tls)
+        if not g.api_key:
+            return 400, {"error": "config"}
+        t0 = time.monotonic()
+        try:
+            r = aimod.OneMinProvider(g.api_key, g.model, g.base_url, g.verify_tls).test()
+        except aimod.AiError as e:
+            return 200, {"ok": False, "code": e.code, "status": e.status}
+        return 200, {"ok": True, "latency_ms": int((time.monotonic() - t0) * 1000), "model": g.model, "credit_used": r.credit_used, "credit_limit": r.credit_limit}
 
     def timeline_frame(self, body: dict):
         """Image d'un enregistrement à un instant donné (survol de la chronologie, instantané) : renvoie le chemin relatif d'un fichier en cache."""
@@ -334,6 +359,10 @@ class Service:
                 return self.snapshot(body)
             if method == "POST" and path == "/sync":
                 return self.sync(body)
+            if method == "POST" and path == "/ai/test":
+                return self.ai_test(body)
+            if method == "GET" and path == "/ai/status":
+                return 200, (self.ai.status() if self.ai else {"enabled": False})
             if method == "POST" and path in ("/ldap/authenticate", "/ldap/lookup", "/ldap/test"):
                 return self.ldap(path, body)
             if method == "POST" and path == "/frame":

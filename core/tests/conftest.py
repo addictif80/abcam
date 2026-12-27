@@ -35,7 +35,8 @@ def mysql_ready():
     from nvr_core.db import Db
     admin = Db(f"mysql:socket={sock},user=root,db=nvr")
     admin.execute("CREATE USER IF NOT EXISTS 'nvr-core'@'localhost' IDENTIFIED BY 'testpw'")
-    for g in ("SELECT ON nvr.cameras", "SELECT ON nvr.settings", "SELECT, INSERT, UPDATE, DELETE ON nvr.segments", "SELECT, INSERT, UPDATE, DELETE ON nvr.events"):
+    for g in ("SELECT ON nvr.cameras", "SELECT ON nvr.settings", "SELECT, INSERT, UPDATE, DELETE ON nvr.segments", "SELECT, INSERT, UPDATE, DELETE ON nvr.events",
+              "SELECT, INSERT, UPDATE ON nvr.ai_usage", "SELECT, INSERT, DELETE ON nvr.ai_log", "SELECT, INSERT, UPDATE ON nvr.ai_state"):
         admin.execute(f"GRANT {g} TO 'nvr-core'@'localhost'")
     return sock, admin
 
@@ -45,7 +46,7 @@ def db(schema_file, tmp_path, mysql_ready):
     from nvr_core.db import Db
     if mysql_ready:
         sock, admin = mysql_ready
-        for t in ("exports", "bookmarks", "events", "segments", "cameras"):
+        for t in ("ai_state", "ai_log", "ai_usage", "exports", "bookmarks", "events", "segments", "cameras"):
             admin.execute(f"DELETE FROM {t}")
         for i, (n, ip) in enumerate((("Entrée", "192.168.1.21"), ("Jardin", "192.168.1.22")), 1):
             admin.execute("INSERT INTO cameras (id, name, ip, credentials, created_at, updated_at) VALUES (?, ?, ?, 'x', NOW(), NOW())", (i, n, ip))

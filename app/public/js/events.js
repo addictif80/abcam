@@ -62,6 +62,15 @@
     if (e.bbox) { const [x, y, w, h] = e.bbox; const r = $('evrect'); r.setAttribute('x', x); r.setAttribute('y', y); r.setAttribute('width', w); r.setAttribute('height', h); box.removeAttribute('hidden'); } else box.setAttribute('hidden', ''); // SVG : pas de propriété « hidden », seulement l'attribut
     const dur = e.end ? Math.max(1, Math.round((Date.parse(e.end) - Date.parse(e.start)) / 1000)) + ' s' : 'en cours';
     $('evtitle').textContent = (TYPES[e.type] || ['', e.type])[1] + ' · ' + e.camera + ' · ' + dt.format(new Date(e.start)) + ' · ' + dur + (e.confidence ? ' · confiance ' + e.confidence + ' %' : '');
+    // Analyse par IA : étiquettes reconnues et description (texte brut, via textContent : jamais interprétée). Mention « IA » seulement si l'IA a vraiment répondu.
+    const aiBox = $('evai');
+    if (aiBox) {
+      const names = { person: 'personne', vehicle: 'véhicule', animal: 'animal', package: 'colis' };
+      const found = e.labels ? Object.keys(names).filter((k) => e.labels[k]).map((k) => names[k]) : [];
+      if (e.ai === 'done' || e.ai === 'none') { aiBox.hidden = false; aiBox.textContent = 'IA' + (e.ai_model ? ' (' + e.ai_model + ')' : '') + ' : ' + (found.length ? found.join(', ') : 'aucun objet reconnu') + (e.description ? ' — ' + e.description : ''); }
+      else if (e.ai === 'pending') { aiBox.hidden = false; aiBox.textContent = 'Analyse par IA en cours…'; }
+      else aiBox.hidden = true;
+    }
     $('evclipbtn').hidden = !e.has_clip; $('evclipbtn').textContent = 'Clip';
     $('evprev').disabled = !e.prev_id; $('evnext').disabled = !e.next_id;
     $('evreplay').href = '/lecture?camera=' + e.camera_id + '&t=' + encodeURIComponent(new Date(Date.parse(e.start) - 5000).toISOString());

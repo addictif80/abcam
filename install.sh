@@ -155,6 +155,9 @@ GRANT SELECT ON nvr.settings TO 'nvr-core'@'localhost';
 GRANT SELECT, INSERT, UPDATE, DELETE ON nvr.segments TO 'nvr-core'@'localhost';
 GRANT SELECT, INSERT, UPDATE, DELETE ON nvr.events TO 'nvr-core'@'localhost';
 GRANT SELECT, UPDATE, DELETE ON nvr.exports TO 'nvr-core'@'localhost';
+GRANT SELECT, INSERT, UPDATE ON nvr.ai_usage TO 'nvr-core'@'localhost';
+GRANT SELECT, INSERT, DELETE ON nvr.ai_log TO 'nvr-core'@'localhost';
+GRANT SELECT, INSERT, UPDATE ON nvr.ai_state TO 'nvr-core'@'localhost';
 FLUSH PRIVILEGES;"
 
 # --- PHP-FPM, Nginx, TLS interne --------------------------------------------------

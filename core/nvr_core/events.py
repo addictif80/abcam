@@ -41,6 +41,7 @@ class EventManager:
         self.cfgs: dict[int, tuple[DetectCfg, int, int]] = {}     # caméra -> (détection, pré-roll, post-roll)
         self.lock = threading.Lock()
         self.on_event = None                      # rappel(event_id, camera_id) : notifications (phase 4), mise en évidence
+        self.ai = None                            # AiManager : analyse par IA APRÈS coup, jamais bloquante (voir ai.py)
         self.recorder = None                      # EventRecorder : enregistrement « sur événement » (copie du tampon sur le disque)
         self.mode_of = None                       # callable(camera_id) -> 'continuous' | 'event' | 'off' (mode effectif, planning compris)
         self.last_error: str | None = None        # dernier problème d'image/clip (visible dans /rec/status)
@@ -59,6 +60,11 @@ class EventManager:
         if self.recorder:
             self.recorder.on_start(cam, at, pre)
         threading.Thread(target=self._capture, args=(cam, eid, at), daemon=True, name=f"ev-img-{eid}").start()
+        if self.ai:
+            try:
+                self.ai.submit(eid, cam, at)
+            except Exception:  # noqa: BLE001 — l'IA ne doit jamais empêcher un événement d'exister
+                log.exception("soumission IA")
         if self.on_event:
             try:
                 self.on_event(eid, cam)
