@@ -16,6 +16,14 @@
 * **Jamais bloquant pour l'enregistrement** : priorité CPU/disque minimale, plafond CPU 60 %, limite d'envoi réglable.
 * La base exportée (qui contient des empreintes de mots de passe) n'est jamais laissée sur le disque après la sauvegarde.
 
+## Stockage S3 sur un serveur ZimaOS (MinIO)
+ZimaOS n'embarque pas de S3 en natif : on y installe **MinIO** (application du catalogue, si elle y figure ; sinon un conteneur MinIO). Les conteneurs tournent sur le serveur ZimaOS, pas sur la VM du panneau (la règle « pas de Docker » concerne la VM). Pour que la copie soit « hors site », ce serveur doit être **ailleurs** (autre lieu, joint par Tailscale).
+1. Installez MinIO ; définissez un utilisateur et un mot de passe **administrateur** (à ne pas réutiliser) ; ports 9000 (API S3) et 9001 (console). Pointez son stockage vers le disque voulu.
+2. Console MinIO → créez un **bucket** `nvr-backup`. N'activez pas le verrouillage d'objets (il empêche la rotation et le nettoyage de `restic`).
+3. Créez une **clé d'accès dédiée** (Access Key + Secret Key) restreinte à ce bucket (politique lecture/écriture sur `nvr-backup` seulement), jamais l'administrateur.
+4. Sur la VM : `setup` → choix 2 → point d'accès `http://ADRESSE-TAILSCALE-ZIMAOS:9000` → bucket `nvr-backup` → la clé dédiée → région vide. (En clair sur Tailscale : le trafic est chiffré par WireGuard et la sauvegarde est de toute façon chiffrée par restic.)
+5. Pare-feu : n'exposez 9000/9001 ni sur Internet ni sur le réseau local ; Tailscale uniquement.
+
 ## Installation
 ```bash
 cd /root/abcam && git pull && NVR_REF=claude/inspiring-cerf-nyui6c ./install.sh      # installe restic, l'utilisateur nvr-backup, les minuteries

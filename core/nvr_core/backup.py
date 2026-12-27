@@ -512,8 +512,11 @@ def _setup() -> int:  # pragma: no cover — interactif, exécuté en root sur l
         env["RESTIC_SFTP_COMMAND"] = f"ssh -i {kf} -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile={tmpk} -p {port} {user}@{host} -s sftp"
         key_files = [(kf, 0o600), (tmpk, 0o644)]
     elif ch == "2":
-        ep, bucket = input("Point d'accès S3 (ex. s3.eu-central-003.backblazeb2.com) : ").strip(), input("Bucket : ").strip()
-        env["RESTIC_REPOSITORY"] = f"s3:https://{ep}/{bucket}/nvr"
+        ep, bucket = input("Point d'accès S3 (ex. s3.eu-central-003.backblazeb2.com, ou http://100.x.y.z:9000 pour un MinIO sur Tailscale) : ").strip(), input("Bucket : ").strip()
+        env["RESTIC_REPOSITORY"] = f"s3:{ep if ep.startswith(('http://', 'https://')) else 'https://' + ep}/{bucket}/nvr"
+        region = input("Région (vide = défaut ; MinIO : laisser vide) : ").strip()
+        if region:
+            env["AWS_DEFAULT_REGION"] = region
         env["AWS_ACCESS_KEY_ID"], env["AWS_SECRET_ACCESS_KEY"] = input("Identifiant de clé d'accès : ").strip(), getpass.getpass("Clé secrète (saisie masquée) : ").strip()
     elif ch == "3":
         env["RESTIC_REPOSITORY"] = "rest:" + getpass.getpass("URL du serveur REST (ex. https://utilisateur:motdepasse@hote:8000/nvr — saisie masquée) : ").strip()
