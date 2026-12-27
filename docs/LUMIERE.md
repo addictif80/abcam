@@ -1,6 +1,8 @@
 # Lumière et sirène des caméras Tapo
 
-> État : code et tests écrits ; **jamais essayé sur une vraie caméra** (aucune caméra Tapo dans l'environnement de développement). Les réponses de la caméra sont simulées.
+> **État : NON FONCTIONNEL sur vos caméras, désactivé.** Essayé sur deux caméras du même modèle (192.168.1.118 et 192.168.1.29) : le protocole local de Tapo refuse le compte caméra **et** « admin » + mot de passe TP-Link (`Invalid authentication data`). Le code reste en place mais inactif : la case « Lumière et sirène (Tapo) » est décochée par défaut et la bibliothèque `pytapo` n'est plus installée par défaut (extra optionnel `tapo`, `pip install /opt/nvr/src/core[tapo]`, GPL-3.0 via `python-kasa`).
+>
+> **Ne retentez pas le diagnostic** sans fait nouveau : chaque refus peut suspendre la caméra ~30 min. Pistes non testées : activer « Compatibilité tierce » / Tapo Lab dans l'application, vérifier que le compte TP-Link n'a pas la double authentification, ou un micrologiciel différent. En attendant, la lumière reste pilotable depuis l'application Tapo.
 
 ## Pourquoi pas ONVIF
 Le diagnostic de votre caméra n'annonce en ONVIF que les services « média » et « PTZ » : ni relais, ni éclairage. L'application Tapo utilise le **protocole local propre à Tapo** (HTTPS sur le port 443 de la caméra, même compte caméra), non documenté officiellement.
