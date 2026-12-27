@@ -228,6 +228,29 @@ class OnvifClient:
             self._wd.cancel()
         self._ptz(f"<tptz:Stop><tptz:ProfileToken>{self.profile_token()}</tptz:ProfileToken><tptz:PanTilt>true</tptz:PanTilt><tptz:Zoom>true</tptz:Zoom></tptz:Stop>")
 
+    def position(self) -> dict:
+        """Position PTZ actuelle (ONVIF GetStatus) : {pan, tilt, zoom} normalisés [-1, 1] (zoom [0, 1]) et `moving`. Lecture seule ; lève OnvifError si la caméra ne répond pas
+        ou ne donne pas de position (certains modèles ne la renvoient pas : l'appelant n'affiche alors rien plutôt qu'une valeur inventée)."""
+        root = self._ptz(f"<tptz:GetStatus><tptz:ProfileToken>{_esc(self.profile_token())}</tptz:ProfileToken></tptz:GetStatus>")
+        out = {"pan": None, "tilt": None, "zoom": None, "moving": False}
+        for el in root.iter():
+            t = _local(el.tag)
+            if t == "PanTilt" and el.get("x") is not None and out["pan"] is None:
+                try:
+                    out["pan"], out["tilt"] = max(-1.0, min(1.0, float(el.get("x")))), max(-1.0, min(1.0, float(el.get("y", 0))))
+                except ValueError:
+                    pass
+            elif t == "Zoom" and el.get("x") is not None and out["zoom"] is None:
+                try:
+                    out["zoom"] = max(0.0, min(1.0, float(el.get("x"))))
+                except ValueError:
+                    pass
+            elif t in ("PanTilt", "Zoom") and (el.text or "").strip().upper() == "MOVING":    # <MoveStatus><PanTilt>MOVING</PanTilt>…
+                out["moving"] = True
+        if out["pan"] is None:
+            raise OnvifError("position indisponible")
+        return out
+
     def presets(self) -> list[dict]:
         root = self._ptz(f"<tptz:GetPresets><tptz:ProfileToken>{self.profile_token()}</tptz:ProfileToken></tptz:GetPresets>")
         out = []

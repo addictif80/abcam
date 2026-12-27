@@ -189,3 +189,31 @@ def test_vitesse_acceptee_et_pas_de_zoom_dans_la_vitesse_sans_zoom():
         assert c.state["goto"] == ["p1"] and cl._speed_ok if hasattr(cl, "_speed_ok") else True
     finally:
         c.close()
+
+
+# ---- position (orientation affichée sur la vue d'ensemble) ----------------------------------------------------------------------------------------------
+
+def test_position_lue_suit_les_mouvements_et_les_positions_memorisees():
+    from nvr_core.onvif import OnvifClient, OnvifError
+    cam = FakePtzCamera()
+    try:
+        cl = OnvifClient("127.0.0.1", cam.port, "cam", "secret")
+        assert cl.position() == {"pan": 0.0, "tilt": 0.0, "zoom": 0.0, "moving": False}
+        cl.continuous_move(0.8, -0.4, 0.0, seconds=1.0)
+        p = cl.position()
+        assert p["pan"] == pytest.approx(0.2, abs=1e-3) and p["tilt"] == pytest.approx(-0.1, abs=1e-3) and p["moving"] is True
+        cl.stop()
+        assert cl.position()["moving"] is False
+        tok = cl.set_preset("Porte")
+        cl.continuous_move(-1.0, 0.0, 0.0, seconds=1.0); cl.stop()
+        assert cl.position()["pan"] == pytest.approx(-0.05, abs=1e-3)
+        cl.goto_preset(tok)
+        assert cl.position()["pan"] == pytest.approx(0.2, abs=1e-3)                 # retour à la position mémorisée
+        for _ in range(10):
+            cl.continuous_move(1.0, 0.0, 0.0, seconds=1.0)
+        assert cl.position()["pan"] == 1.0                                          # borné
+        cam.state["no_status"] = True
+        with pytest.raises(OnvifError):
+            cl.position()
+    finally:
+        cam.close()

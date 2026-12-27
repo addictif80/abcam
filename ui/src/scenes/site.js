@@ -17,6 +17,13 @@ export function mountSite(canvas, host, cb = {}) {
       if (!ptrs.size && !edit && !s.still) { idleT += dt; if (idleT > 4) view.tAz += Math.sin(t * .15) * dt * .02; }
       const d = view.dist; s.camera.position.set(Math.sin(view.az) * Math.cos(view.el) * d, Math.sin(view.el) * d, Math.cos(view.az) * Math.cos(view.el) * d); s.camera.lookAt(0, 0, 0.3);
       for (let i = pulses.length - 1; i >= 0; i--) { const p = pulses[i]; const a = (t - p.t0) / 2.4; if (a >= 1) { p.ring.parent.remove(p.ring); p.ring.geometry.dispose(); p.ring.material.dispose(); pulses.splice(i, 1); continue; } p.ring.scale.setScalar(.3 + a * 3.4); p.ring.material.opacity = (1 - a) * (1 - a) * .9; }
+      cams.forEach((c) => {
+        // Orientation : fixe (réglée par l'administrateur) ou SUIVIE en direct depuis la position PTZ réelle de la caméra, sauf pendant le placement.
+        const tgt = !edit && c.ptz && c.pan0 != null && c.pan != null ? c.rot + (c.pan - c.pan0) * (c.range / 2) * (c.rev ? -1 : 1) : c.rot;
+        let d = ((tgt - c.yaw + 540) % 360) - 180; if (c.yaw === undefined || !isFinite(d)) { c.yaw = tgt; d = 0; }
+        c.yaw += d * Math.min(1, dt * 5); if (Math.abs(d) > .05) s.dirty = true;
+        c.g.rotation.y = -THREE.MathUtils.degToRad(c.yaw); canvas.dataset['yaw' + c.id] = String(Math.round(((c.yaw % 360) + 360) % 360));
+      });
       cams.forEach((c) => { const on = c.id === selected || c.id === hover; c.wedge.material.opacity += ((on ? .42 : .22) - c.wedge.material.opacity) * k; c.lens.material.color.set(c.flash > t ? '#ffffff' : (on ? '#8aa6ff' : '#6a8dff')); c.label.material.opacity = on || !edit ? 1 : .85; });
       s.dirty = s.dirty || pulses.length > 0 || Math.abs(view.az - view.tAz) > 1e-3 || Math.abs(view.el - view.tEl) > 1e-3 || Math.abs(view.dist - view.tDist) > 1e-2;
     },
@@ -56,7 +63,7 @@ export function mountSite(canvas, host, cb = {}) {
     const label = labelSprite(c.name); label.position.set(0, 2.5, 0); label.scale.multiplyScalar(1.5); g.add(label);
     scene.add(g); const o = { id: c.id, g, head, lens, wedge, hit, label, flash: 0, name: c.name }; return o;
   }
-  function place(o, c) { o.g.position.set(c.x * SX, 0, c.z * SZ); o.g.rotation.y = -THREE.MathUtils.degToRad(c.rot); o.x = c.x; o.z = c.z; o.rot = c.rot; }
+  function place(o, c) { o.g.position.set(c.x * SX, 0, c.z * SZ); o.x = c.x; o.z = c.z; o.rot = c.rot; o.ptz = !!c.ptz; o.pan0 = c.pan0 == null ? null : c.pan0; o.range = c.range || 360; o.rev = !!c.rev; if (o.yaw === undefined) { o.yaw = c.rot; o.g.rotation.y = -THREE.MathUtils.degToRad(c.rot); } }
 
   const api = {
     set(list) {
@@ -73,8 +80,9 @@ export function mountSite(canvas, host, cb = {}) {
     select(id) { selected = id; st.invalidate(); },
     setEdit(v) { edit = v; canvas.style.touchAction = v ? 'none' : 'pan-y'; if (v) { view.tEl = 1.35; view.tAz = 0; } st.invalidate(); },
     topdown(v) { view.tEl = v ? 1.4 : .82; if (v) view.tAz = 0; st.invalidate(); },
-    rotate(id, deg) { const o = cams.get(id); if (!o) return; o.rot = ((deg % 360) + 360) % 360; o.g.rotation.y = -THREE.MathUtils.degToRad(o.rot); st.invalidate(); },
-    get(id) { const o = cams.get(id); return o ? { x: o.x, z: o.z, rot: o.rot } : null; },
+    rotate(id, deg) { const o = cams.get(id); if (!o) return; o.rot = ((deg % 360) + 360) % 360; st.invalidate(); },
+    setPositions(map) { cams.forEach((o, id) => { const p = map && map[id]; o.pan = p ? p.pan : null; }); st.invalidate(); },
+    get(id) { const o = cams.get(id); return o ? { x: o.x, z: o.z, rot: o.rot, pan: o.pan == null ? null : o.pan } : null; },
     dispose() { st.dispose(); },
   };
 

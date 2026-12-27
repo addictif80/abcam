@@ -152,7 +152,7 @@ it('vue d\'ensemble : visible selon les droits, placement réservé aux administ
     ($this->as)($this->super);
     $this->get('/vue')->assertOk()->assertSee('Placer les caméras');
     $this->postJson('/vue/cameras/'.$this->c1->id, ['x' => -0.4, 'z' => 0.25, 'rot' => 270])->assertOk();
-    expect($this->c1->fresh()->site)->toBe(['x' => -0.4, 'z' => 0.25, 'rot' => 270]);
+    expect($this->c1->fresh()->site)->toBe(['x' => -0.4, 'z' => 0.25, 'rot' => 270, 'range' => 360, 'rev' => false]);
     foreach ([['x' => 1.5, 'z' => 0, 'rot' => 0], ['x' => 0, 'z' => -2, 'rot' => 0], ['x' => 0, 'z' => 0, 'rot' => 360], ['x' => 'a', 'z' => 0, 'rot' => 0], ['x' => 0, 'z' => 0]] as $bad) {
         $this->postJson('/vue/cameras/'.$this->c1->id, $bad)->assertStatus(422);
     }

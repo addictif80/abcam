@@ -150,7 +150,7 @@ class FakePtzCamera:
     def __init__(self, user="cam", pwd="secret", pan_tilt=True, zoom=True, max_presets=16, home=True, bad_xaddr_host=False, host="127.0.0.1", port=0, quirk=None):
         outer = self
         self.quirk = quirk
-        self.state = {"moves": [], "stops": 0, "presets": {}, "next": 1, "home_goto": 0, "home_set": 0, "goto": []}
+        self.state = {"moves": [], "stops": 0, "presets": {}, "next": 1, "home_goto": 0, "home_set": 0, "goto": [], "pos": {"pan": 0.0, "tilt": 0.0, "zoom": 0.0}, "moving": False, "no_status": False, "poses": {}}
         self.cfg = dict(pan_tilt=pan_tilt, zoom=zoom, max_presets=max_presets, home=home)
         self.log = []
 
@@ -202,8 +202,20 @@ class FakePtzCamera:
                     zm = next((e for e in root.iter() if e.tag.endswith("}Zoom") and e.get("x") is not None), None)
                     s["moves"].append({"pan": float(pt.get("x")) if pt is not None else 0.0, "tilt": float(pt.get("y")) if pt is not None else 0.0,
                                        "zoom": float(zm.get("x")) if zm is not None else 0.0, "timeout": g("Timeout"), "profile": g("ProfileToken")})
+                    mv = s["moves"][-1]
+                    s["pos"]["pan"] = max(-1.0, min(1.0, s["pos"]["pan"] + mv["pan"] * 0.25)); s["pos"]["tilt"] = max(-1.0, min(1.0, s["pos"]["tilt"] + mv["tilt"] * 0.25))
+                    s["moving"] = True
                     inner = '<tptz:ContinuousMoveResponse xmlns:tptz="http://www.onvif.org/ver20/ptz/wsdl"/>'
+                elif op == "GetStatus":
+                    if s["no_status"]:
+                        self.send_response(500); self.end_headers(); return
+                    p = s["pos"]
+                    inner = (f'<tptz:GetStatusResponse xmlns:tptz="http://www.onvif.org/ver20/ptz/wsdl" xmlns:tt="http://www.onvif.org/ver10/schema"><tptz:PTZStatus><tt:Position>'
+                             f'<tt:PanTilt x="{p["pan"]:.6f}" y="{p["tilt"]:.6f}" space="http://www.onvif.org/ver10/tptz/PanTiltSpaces/PositionGenericSpace"/>'
+                             f'<tt:Zoom x="{p["zoom"]:.6f}" space="http://www.onvif.org/ver10/tptz/ZoomSpaces/PositionGenericSpace"/></tt:Position>'
+                             f'<tt:MoveStatus><tt:PanTilt>{"MOVING" if s["moving"] else "IDLE"}</tt:PanTilt><tt:Zoom>IDLE</tt:Zoom></tt:MoveStatus></tptz:PTZStatus></tptz:GetStatusResponse>')
                 elif op == "Stop":
+                    s["moving"] = False
                     s["stops"] += 1
                     inner = '<tptz:StopResponse xmlns:tptz="http://www.onvif.org/ver20/ptz/wsdl"/>'
                 elif op == "GetPresets":
@@ -212,7 +224,7 @@ class FakePtzCamera:
                 elif op == "SetPreset":
                     if len(s["presets"]) >= outer.cfg["max_presets"]:
                         self.send_response(500); self.end_headers(); self.wfile.write(b'<s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope"><s:Body><s:Fault><s:Reason><s:Text>too many presets</s:Text></s:Reason></s:Fault></s:Body></s:Envelope>'); return
-                    tok = f"p{s['next']}"; s["next"] += 1; s["presets"][tok] = g("PresetName")
+                    tok = f"p{s['next']}"; s["next"] += 1; s["presets"][tok] = g("PresetName"); s["poses"][tok] = dict(s["pos"])
                     inner = f'<tptz:SetPresetResponse xmlns:tptz="http://www.onvif.org/ver20/ptz/wsdl"><tptz:PresetToken>{tok}</tptz:PresetToken></tptz:SetPresetResponse>'
                 elif op == "GotoPreset":
                     if outer.quirk == "no_speed" and b"Speed" in body:
@@ -221,6 +233,8 @@ class FakePtzCamera:
                         self.connection.close()
                         return
                     s["goto"].append(g("PresetToken"))
+                    if g("PresetToken") in s["poses"]:
+                        s["pos"] = dict(s["poses"][g("PresetToken")])
                     inner = '<tptz:GotoPresetResponse xmlns:tptz="http://www.onvif.org/ver20/ptz/wsdl"/>'
                 elif op == "RemovePreset":
                     s["presets"].pop(g("PresetToken"), None)

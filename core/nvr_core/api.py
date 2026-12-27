@@ -230,6 +230,8 @@ class Service:
         with cl.lock:
             if action == "caps" and method == "GET":
                 return 200, cl.capabilities()      # OnvifError -> 502 : l'appelant sait que la lecture a échoué (≠ « aucune capacité »)
+            if action == "position" and method == "GET":
+                return 200, cl.position()          # lecture seule ; 502 si la caméra ne la donne pas
             if action == "presets" and method == "GET":
                 return 200, {"presets": cl.presets()}
             if action == "status" and method == "GET":

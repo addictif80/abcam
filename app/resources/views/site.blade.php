@@ -21,6 +21,11 @@
     <div id="s_edit" class="card" hidden>
         <b>Placement</b> <span class="muted">— glissez une caméra sur le plan, puis réglez son orientation. Le placement est enregistré pour tout le monde.</span>
         <div class="row" style="margin-top:.6rem"><label for="s_rot" style="margin:0;flex:0 0 auto">Orientation</label><input id="s_rot" type="range" min="0" max="359" value="0" disabled style="flex:1 1 14rem"><span id="s_rotv" class="muted" style="flex:0 0 3rem">—</span><span id="s_who" class="muted"></span></div>
+        <div class="row" id="s_ptzrow" style="margin-top:.5rem" hidden>
+            <label for="s_range" style="margin:0;flex:0 0 auto">Amplitude du pan</label><input id="s_range" type="number" min="90" max="720" step="10" value="360" style="width:6rem;flex:0 0 auto"><span class="muted" style="flex:0 0 auto">°</span>
+            <label style="margin:0;font-weight:400;display:flex;gap:.4rem;align-items:center;flex:0 0 auto"><input id="s_rev" type="checkbox" style="width:auto"> Inverser le sens</label>
+            <span class="muted" style="flex:1 1 20rem;font-size:.8rem">Orientez le marqueur dans la direction où la caméra regarde <b>maintenant</b> : il suivra ensuite ses mouvements PTZ. Si le marqueur tourne dans le mauvais sens ou trop peu, inversez ou ajustez l'amplitude.</span>
+        </div>
     </div>
     <h2>Caméras</h2>
     <div class="cols" id="s_list"></div>
