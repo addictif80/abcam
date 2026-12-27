@@ -410,7 +410,14 @@
     if (q.get('t')) { const ms = Date.parse(q.get('t')); if (!isNaN(ms)) cur = Math.min(ms, Date.now()); }
     await loadData();
     const p = lanes[0];
-    if (!lanes.some((l) => l.segs.length)) msg('Aucun enregistrement disponible');
+    const covered = () => lanes.some((l) => segAt(l, cur));
+    if (q.get('t') && !covered() && Date.now() - cur < 3 * MIN) {
+      // Lien d'une notification ouvert très tôt : le segment d'une minute qui contient cet instant n'est indexé qu'à sa fermeture (au plus ~1 min plus tard).
+      level = 3; draw(); ready = true;
+      for (let i = 0; i < 30 && !covered(); i++) { msg('Enregistrement de cet instant en cours d\'écriture : lecture automatique dans quelques secondes… (' + (30 - i) * 4 + ' s au plus)'); await new Promise((ok) => setTimeout(ok, 4000)); await loadData(); }
+      if (covered()) seek(cur, true); else msg('Cet instant n\'est pas (ou pas encore) enregistré : vérifiez le mode d\'enregistrement de la caméra.');
+    }
+    else if (!lanes.some((l) => l.segs.length)) msg('Aucun enregistrement disponible');
     else if (q.get('t')) seek(cur, true);
     else { const last = Math.max(...lanes.filter((l) => l.segs.length).map((l) => l.segs[l.segs.length - 1].start)); level = LEVELS.length - 1; seek(Math.max(last, cur - 5 * MIN), false); }
     void p; ready = true;
