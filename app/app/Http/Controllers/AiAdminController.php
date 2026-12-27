@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\Camera;
 use App\Support\Ai;
+use App\Support\AiTuner;
 use App\Support\Audit;
 use App\Support\CameraSync;
 use App\Support\CoreClient;
@@ -42,7 +43,7 @@ class AiAdminController extends Controller
             'today' => ['requests' => (int) $usage->where('day', $today)->sum('requests'), 'images' => (int) $usage->where('day', $today)->sum('images'), 'ok' => (int) $usage->where('day', $today)->sum('ok'),
                 'none' => (int) $usage->where('day', $today)->sum('none'), 'failed' => (int) $usage->where('day', $today)->sum('failed'), 'skipped' => (int) $usage->where('day', $today)->sum('skipped')],
             'days' => $usage->groupBy('day')->map(fn ($g, $d) => ['day' => $d, 'requests' => (int) $g->sum('requests'), 'images' => (int) $g->sum('images'), 'ok' => (int) $g->sum('ok') + (int) $g->sum('none'), 'failed' => (int) $g->sum('failed')])->sortKeysDesc()->values()->all(),
-            'cameras' => $cams->map(fn ($c) => ['id' => $c->id, 'name' => $c->name, 'ai' => Ai::camera($c->ai), 'masks' => count($c->detect['masks'] ?? []), 'zones' => count($c->detect['zones'] ?? [])])->values()->all(),
+            'cameras' => $cams->map(fn ($c) => ['id' => $c->id, 'name' => $c->name, 'ai' => Ai::camera($c->ai), 'masks' => count($c->detect['masks'] ?? []), 'zones' => count($c->detect['zones'] ?? []), 'tune' => $this->tuning($c)])->values()->all(),
             'log' => $log,
         ]);
     }
@@ -92,21 +93,78 @@ class AiAdminController extends Controller
         return response()->json(['ok' => false, 'message' => Ai::CODES[$r['code'] ?? 'config'] ?? Ai::CODES['config'], 'code' => $r['code'] ?? null]);
     }
 
+    /** Données du réglage automatique pour l'écran : taux de fausses alertes, sensibilité, proposition en attente, historique, zone suspecte. */
+    private function tuning(Camera $c): array
+    {
+        $week = AiTuner::stats($c->id, \Carbon\CarbonImmutable::now('UTC')->subDays(7));
+        $cfg = Ai::camera($c->ai);
+        $pending = DB::table('ai_tuning')->where('camera_id', $c->id)->where('status', 'pending')->where('action', '!=', 'mask')->orderByDesc('id')->first();
+        $hist = DB::table('ai_tuning')->where('camera_id', $c->id)->where('status', 'applied')->orderByDesc('id')->limit(5)->get()
+            ->map(fn ($h) => ['at' => \Carbon\CarbonImmutable::parse($h->created_at, 'UTC')->format('Y-m-d\TH:i:s\Z'), 'action' => $h->action, 'by' => $h->by, 'from' => $h->from_sens, 'to' => $h->to_sens, 'detail' => $h->detail])->all();
+
+        return ['sensitivity' => (int) ($c->detect['sensitivity'] ?? 5), 'baseline' => $cfg['tune_baseline'], 'detect' => (bool) ($c->detect['enabled'] ?? false), 'week' => $week,
+            'pending' => $pending ? ['id' => $pending->id, 'action' => $pending->action, 'from' => $pending->from_sens, 'to' => $pending->to_sens, 'rate' => $pending->false_rate, 'judged' => $pending->judged, 'detail' => $pending->detail] : null,
+            'held' => (int) DB::table('notification_log')->where('camera_id', $c->id)->where('outcome', 'skipped:ai-none')->where('created_at', '>=', now('UTC')->subDays(7)->format('Y-m-d H:i:s'))->count(),
+            'history' => $hist, 'mask' => AiTuner::maskSuggestion($c->id), 'locked_until' => $cfg['tune_lock_until']];
+    }
+
     /** Activation par caméra : exige la reconnaissance explicite de l'envoi d'images à un tiers (date et auteur conservés). */
     public function camera(Request $request, Camera $camera): JsonResponse
     {
         $d = $request->validate(['enabled' => ['required', 'boolean'], 'images' => ['required', 'integer', 'between:1,3'], 'min_interval_s' => ['required', 'integer', 'between:5,3600'],
-            'suppress_none' => ['required', 'boolean'], 'acknowledge' => ['nullable', 'boolean']]);
+            'suppress_none' => ['required', 'boolean'], 'acknowledge' => ['nullable', 'boolean'],
+            'gate' => ['nullable', 'boolean'], 'gate_wait_s' => ['nullable', 'integer', 'between:5,60'], 'tune' => ['nullable', 'in:off,suggest,auto']]);
         $cur = Ai::camera($camera->ai);
         if ($d['enabled'] && ! $cur['enabled'] && ! ($d['acknowledge'] ?? false)) {
             return response()->json(['message' => 'Cochez la case de reconnaissance : des images de cette caméra seront envoyées à un service tiers.'], 422);
         }
+        $tune = $d['tune'] ?? $cur['tune'];
         $new = ['enabled' => $d['enabled'], 'images' => $d['images'], 'min_interval_s' => $d['min_interval_s'], 'suppress_none' => $d['suppress_none'],
+            'gate' => (bool) ($d['gate'] ?? $cur['gate']), 'gate_wait_s' => (int) ($d['gate_wait_s'] ?? $cur['gate_wait_s']), 'tune' => $tune,
+            // La « base » du réglage automatique est la sensibilité choisie par l'administrateur au moment où on l'active : le réglage ne la dépasse jamais.
+            'tune_baseline' => $tune !== 'off' ? ($cur['tune'] === 'off' || $cur['tune_baseline'] === null ? (int) ($camera->detect['sensitivity'] ?? 5) : $cur['tune_baseline']) : null,
+            'tune_last_at' => $tune !== 'off' && $cur['tune'] === 'off' ? now('UTC')->format('Y-m-d\TH:i:s\Z') : $cur['tune_last_at'], 'tune_lock_until' => $cur['tune_lock_until'],
             'ack_at' => ($d['enabled'] && ! $cur['enabled']) ? now('UTC')->format('Y-m-d\TH:i:s\Z') : $cur['ack_at'], 'ack_by' => ($d['enabled'] && ! $cur['enabled']) ? $request->user()->login : $cur['ack_by']];
         $camera->forceFill(['ai' => $new])->save();
-        Audit::record($d['enabled'] ? 'ai_camera_enabled' : 'ai_camera_disabled', $request->user()->id, $request->user()->login, "caméra {$camera->id} : {$d['images']} image(s), délai {$d['min_interval_s']} s");
+        Audit::record($d['enabled'] ? 'ai_camera_enabled' : 'ai_camera_disabled', $request->user()->id, $request->user()->login, "caméra {$camera->id} : {$d['images']} image(s), délai {$d['min_interval_s']} s, alerte ".(($d['gate'] ?? false) ? 'après analyse' : 'immédiate').", réglage du seuil $tune");
         $sync = CameraSync::push($this->core);
 
         return response()->json(['ok' => true, 'sync' => $sync['ok'], 'ack_at' => $new['ack_at']]);
+    }
+
+    /** Décision de l'administrateur sur une proposition : appliquer / ignorer le changement de sensibilité, ou ignorer la zone de fausses alertes (masque). */
+    public function decide(Request $request, Camera $camera): JsonResponse
+    {
+        $d = $request->validate(['action' => ['required', 'in:apply,dismiss,mask']]);
+        $me = $request->user();
+        if ($d['action'] === 'mask') {
+            $sug = AiTuner::maskSuggestion($camera->id);
+            $detect = is_array($camera->detect) ? $camera->detect : [];
+            $masks = $detect['masks'] ?? [];
+            if (! $sug || count($masks) >= 16) {
+                return response()->json(['message' => 'Aucune zone à ignorer pour le moment.'], 422);
+            }
+            $masks[] = $sug['rect'];
+            $detect['masks'] = $masks;
+            $camera->forceFill(['detect' => $detect])->save();
+            DB::table('ai_tuning')->insert(['camera_id' => $camera->id, 'action' => 'mask', 'status' => 'applied', 'by' => 'user', 'judged' => $sug['total'], 'false_rate' => $sug['share'], 'detail' => 'zone ignorée '.implode(', ', $sug['rect'])]);
+            Audit::record('ai_mask_added', $me->id, $me->login, "caméra {$camera->id} : zone ".implode(', ', $sug['rect']));
+        } else {
+            $p = DB::table('ai_tuning')->where('camera_id', $camera->id)->where('status', 'pending')->where('action', '!=', 'mask')->orderByDesc('id')->first();
+            if (! $p) {
+                return response()->json(['message' => 'Aucune proposition en attente.'], 422);
+            }
+            if ($d['action'] === 'apply') {
+                AiTuner::apply($camera, ['action' => $p->action, 'from' => (int) $p->from_sens, 'to' => (int) $p->to_sens, 'rate' => (int) $p->false_rate, 'judged' => (int) $p->judged, 'detail' => (string) $p->detail], 'user', (int) $p->id);
+            } else {
+                DB::table('ai_tuning')->where('id', $p->id)->update(['status' => 'dismissed']);
+                $cfg = Ai::camera($camera->ai);
+                $cfg['tune_last_at'] = now('UTC')->format('Y-m-d\TH:i:s\Z');                       // refus : on ne repropose pas avant 24 h
+                $camera->forceFill(['ai' => $cfg])->save();
+            }
+        }
+        $sync = CameraSync::push($this->core);
+
+        return response()->json(['ok' => true, 'sync' => $sync['ok'], 'tune' => $this->tuning($camera->fresh())]);
     }
 }

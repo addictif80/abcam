@@ -76,6 +76,7 @@ Route::middleware([EnsureInstalled::class])->group(function () {
             Route::post('/reglages', 'save')->middleware('throttle:20,1,adm-ai-save:');
             Route::post('/test', 'test')->middleware('throttle:6,1,adm-ai-test:');
             Route::post('/cameras/{camera}', 'camera')->whereNumber('camera')->middleware('throttle:30,1,adm-ai-cam:');
+            Route::post('/cameras/{camera}/decision', 'decide')->whereNumber('camera')->middleware('throttle:30,1,adm-ai-decide:');
         });
         Route::get('/', [\App\Http\Controllers\LiveController::class, 'index']);
         Route::get('/live/layouts', [\App\Http\Controllers\LiveController::class, 'layouts']);

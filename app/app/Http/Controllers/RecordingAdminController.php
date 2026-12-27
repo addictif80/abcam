@@ -59,8 +59,17 @@ class RecordingAdminController extends Controller
         if (! $d['enabled'] && $usesEvents) {
             return response()->json(['message' => 'Cette caméra enregistre sur événement : changez d\'abord son mode d\'enregistrement avant de désactiver la détection.'], 422);
         }
-        $camera->forceFill(['detect' => ['enabled' => $d['enabled'], 'sensitivity' => $d['sensitivity'], 'zones' => $d['zones'] ?? [], 'masks' => $d['masks'] ?? []],
-            'pre_roll_s' => $d['pre_s'], 'post_roll_s' => $d['post_s']])->save();
+        $fill = ['detect' => ['enabled' => $d['enabled'], 'sensitivity' => $d['sensitivity'], 'zones' => $d['zones'] ?? [], 'masks' => $d['masks'] ?? []],
+            'pre_roll_s' => $d['pre_s'], 'post_roll_s' => $d['post_s']];
+        if ((int) ($camera->detect['sensitivity'] ?? 5) !== (int) $d['sensitivity']) {
+            // Réglage manuel : c'est la nouvelle « base » du réglage automatique de l'IA, qui repart de zéro (proposition en attente annulée, délai de 24 h).
+            $ai = \App\Support\Ai::camera($camera->ai);
+            $ai['tune_baseline'] = (int) $d['sensitivity'];
+            $ai['tune_last_at'] = now('UTC')->format('Y-m-d\TH:i:s\Z');
+            $fill['ai'] = $ai;
+            \Illuminate\Support\Facades\DB::table('ai_tuning')->where('camera_id', $camera->id)->where('status', 'pending')->update(['status' => 'dismissed']);
+        }
+        $camera->forceFill($fill)->save();
         Audit::record('detection_changed', $request->user()->id, $request->user()->login, "caméra {$camera->id} : ".($d['enabled'] ? 'active, sensibilité '.$d['sensitivity'] : 'désactivée'));
         $sync = CameraSync::push($this->core);
 

@@ -28,6 +28,31 @@
     else show($('a_msg'), false, r.data.message || 'Échec.');
   });
 
+  const ago = (iso) => new Date(iso).toLocaleString('fr-FR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+  const ACTION = { lower: 'sensibilité abaissée', raise: 'sensibilité remontée', revert: 'baisse annulée (détections réelles en chute)', mask: 'zone ignorée' };
+  /** Fausses alertes, sensibilité, proposition en attente, zone suspecte, historique : tout ce que l'administrateur doit voir pour décider. */
+  function tuneBox(c) {
+    const t = c.tune, box = el('div', { className: 'tunebox', style: 'margin:.3rem 0' });
+    const w = t.week;
+    box.append(el('div', { className: 'muted', style: 'font-size:.86rem' }, w.judged ? 'Fausses alertes sur 7 jours : ' + w.rate + ' % (' + w.none + ' sur ' + w.judged + ' événements jugés par l\'IA). ' : 'Pas encore d\'événements jugés par l\'IA sur 7 jours. ',
+      (t.held ? t.held + ' alerte(s) retenue(s) par l\'IA sur 7 jours. ' : ''), 'Sensibilité actuelle : ' + t.sensitivity + '/10' + (t.baseline && t.baseline !== t.sensitivity ? ' (votre réglage : ' + t.baseline + ')' : '') + (t.detect ? '' : ' — détection désactivée') + '.'));
+    const act = async (cam, action, el2) => { const r = await post('/admin/ia/cameras/' + cam + '/decision', { action }); if (r.status === 200) { c.tune = r.data.tune; box.replaceWith(tuneBox(c)); } else el2.textContent = r.data.message || 'Refusé.'; };
+    if (t.pending) {
+      const m = el('span', { className: 'muted' }); const p = t.pending;
+      box.append(el('div', { className: 'card', style: 'margin:.4rem 0;border-color:var(--accline)' }, el('div', null, el('b', null, 'Proposition : '), 'sensibilité ' + p.from + ' → ' + p.to + ' — ' + p.detail + '.'),
+        el('div', { className: 'row', style: 'gap:.4rem;margin-top:.4rem' }, el('button', { type: 'button', className: 'sm', style: 'margin:0', textContent: 'Appliquer', onclick: () => act(c.id, 'apply', m) }), el('button', { type: 'button', className: 'sec sm', style: 'margin:0', textContent: 'Ignorer', onclick: () => act(c.id, 'dismiss', m) }), m)));
+    }
+    if (t.mask) {
+      const m = el('span', { className: 'muted' }); const [x, y, ww, hh] = t.mask.rect;
+      const where = (y + hh / 2 < .4 ? 'en haut ' : y + hh / 2 > .6 ? 'en bas ' : 'au milieu ') + (x + ww / 2 < .4 ? 'à gauche' : x + ww / 2 > .6 ? 'à droite' : 'au centre');
+      box.append(el('div', { className: 'card', style: 'margin:.4rem 0' }, el('div', null, el('b', null, 'Zone suspecte : '), t.mask.share + ' % des fausses alertes (' + t.mask.count + ' sur ' + t.mask.total + ') viennent de la même zone, ' + where + ' de l\'image (arbre, drapeau, projecteur ?).'),
+        el('div', { className: 'row', style: 'gap:.4rem;margin-top:.4rem' }, el('button', { type: 'button', className: 'sec sm', style: 'margin:0', textContent: 'Ignorer cette zone', onclick: () => act(c.id, 'mask', m) }), m, el('span', { className: 'muted', style: 'font-size:.78rem;flex:1 1 100%' }, 'Ajoute un masque : cette zone ne déclenchera plus rien et ne sera plus envoyée à l\'IA. Vous pouvez le retirer dans Caméras › Zones et masques.'))));
+    }
+    if (t.locked_until && Date.parse(t.locked_until) > Date.now()) box.append(el('div', { className: 'muted', style: 'font-size:.82rem' }, 'Réglage automatique suspendu jusqu\'au ' + ago(t.locked_until) + ' (une baisse précédente faisait manquer des détections réelles).'));
+    if (t.history.length) box.append(el('details', null, el('summary', { className: 'muted' }, 'Historique du réglage'), ...t.history.map((h) => el('div', { className: 'muted', style: 'font-size:.82rem' }, ago(h.at) + ' · ' + (ACTION[h.action] || h.action) + (h.from ? ' (' + h.from + ' → ' + h.to + ')' : '') + (h.by === 'user' ? ' · par vous' : ' · automatique') + (h.detail ? ' — ' + h.detail : '')))));
+    return box;
+  }
+
   function card(c) {
     const a = c.ai; const box = el('div', { className: 'card aicam' }); box.dataset.cam = c.id;
     box.appendChild(el('strong', { textContent: c.name }));
@@ -38,17 +63,24 @@
     const gap = el('input', { type: 'number', min: 5, max: 3600, value: a.min_interval_s, style: 'width:5.5rem' }); gap.className = 'ai-gap';
     const sup = el('input', { type: 'checkbox', checked: a.suppress_none, style: 'width:auto' }); sup.className = 'ai-sup';
     const ack = el('input', { type: 'checkbox', style: 'width:auto' }); ack.className = 'ai-ack';
+    const mode = el('select', { style: 'width:auto' }); mode.className = 'ai-gate'; [['0', 'Immédiate : l\'alerte part tout de suite, l\'IA la précise ensuite'], ['1', 'Après analyse : l\'alerte attend l\'IA et n\'est envoyée que si elle reconnaît quelque chose']].forEach(([v, t]) => mode.appendChild(el('option', { value: v, textContent: t, selected: (a.gate ? '1' : '0') === v })));
+    const wait = el('input', { type: 'number', min: 5, max: 60, value: a.gate_wait_s, style: 'width:4.5rem' }); wait.className = 'ai-wait';
+    const tune = el('select', { style: 'width:auto' }); tune.className = 'ai-tune'; [['off', 'Désactivé'], ['suggest', 'Je propose, vous décidez'], ['auto', 'Automatique (un cran à la fois, avec garde-fous)']].forEach(([v, t]) => tune.appendChild(el('option', { value: v, textContent: t, selected: a.tune === v })));
     box.append(
       el('label', { style: 'display:flex;gap:.5rem;align-items:center;font-weight:400' }, on, 'Analyser les mouvements de cette caméra avec l\'IA'),
       el('div', { className: 'row', style: 'gap:.5rem;align-items:center;margin:.3rem 0' }, 'Par événement :', imgs, 'au plus une analyse toutes les', gap, 's'),
-      el('label', { style: 'display:flex;gap:.5rem;align-items:center;font-weight:400' }, sup, 'Ne pas notifier quand l\'IA ne reconnaît ni personne, ni véhicule, ni animal, ni colis (probable fausse alerte)'),
+      el('div', { style: 'margin:.5rem 0 .2rem;font-weight:600' }, 'Alerte'), el('div', { className: 'row', style: 'gap:.5rem;align-items:center' }, mode, 'attente maximale', wait, 's'),
+      el('div', { className: 'muted', style: 'font-size:.8rem;margin:.2rem 0' }, 'Si l\'IA est en panne, trop lente ou sans crédit, l\'alerte part quand même : une défaillance de l\'IA ne fait jamais perdre une alerte.'),
+      el('label', { style: 'display:flex;gap:.5rem;align-items:center;font-weight:400' }, sup, 'En mode immédiat : ne pas notifier quand l\'IA ne reconnaît ni personne, ni véhicule, ni animal, ni colis'),
+      el('div', { style: 'margin:.7rem 0 .2rem;font-weight:600' }, 'Réglage du seuil de détection'), el('div', { className: 'row', style: 'gap:.5rem;align-items:center' }, tune),
+      tuneBox(c),
     );
     if (!a.enabled) box.appendChild(el('label', { style: 'display:flex;gap:.5rem;align-items:flex-start;font-weight:400;border:1px solid #d9a21b;border-radius:.4rem;padding:.4rem' }, ack, 'Je comprends que, pour cette caméra, des images prises lors des mouvements seront envoyées à un service tiers (1min.ai et son modèle d\'IA), et que je dois en informer les personnes concernées.'));
     else box.appendChild(el('div', { className: 'muted', textContent: 'Activée' + (a.ack_by ? ' par ' + a.ack_by : '') + (a.ack_at ? ' le ' + a.ack_at.slice(0, 10) : '') + '.' }));
     const msg = el('span', { className: 'muted', ariaLive: 'polite' });
     const save = el('button', { type: 'button', className: 'sm js-save', textContent: 'Enregistrer' });
     save.addEventListener('click', async () => {
-      const r = await post('/admin/ia/cameras/' + c.id, { enabled: on.checked, images: Number(imgs.value), min_interval_s: Number(gap.value), suppress_none: sup.checked, acknowledge: ack.checked });
+      const r = await post('/admin/ia/cameras/' + c.id, { enabled: on.checked, images: Number(imgs.value), min_interval_s: Number(gap.value), suppress_none: sup.checked, acknowledge: ack.checked, gate: mode.value === '1', gate_wait_s: Number(wait.value), tune: tune.value });
       if (r.status === 200) { msg.textContent = 'Enregistré.'; a.enabled = on.checked; a.ack_at = r.data.ack_at; a.ack_by = a.ack_by || 'vous'; if (on.checked && ack.checked && ack.parentElement) ack.parentElement.replaceWith(el('div', { className: 'muted', textContent: 'Activée.' })); }
       else msg.textContent = r.data.message || Object.values(r.data.errors || {}).flat().join(' ') || 'Refusé.';
     });

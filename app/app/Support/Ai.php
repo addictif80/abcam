@@ -46,13 +46,18 @@ final class Ai
         return ['enabled' => true, 'api_key' => (string) Settings::get('ai_api_key'), 'model' => self::model(), 'daily_quota' => self::quota(), 'tz' => (string) config('nvr.timezone')];
     }
 
-    /** @return array{enabled:bool,images:int,min_interval_s:int,suppress_none:bool,ack_at:?string,ack_by:?string} */
+    /** @return array{enabled:bool,images:int,min_interval_s:int,suppress_none:bool,ack_at:?string,ack_by:?string,gate:bool,gate_wait_s:int,tune:string,tune_baseline:?int,tune_last_at:?string,tune_lock_until:?string} */
     public static function camera(?array $raw): array
     {
         $r = is_array($raw) ? $raw : [];
 
         return ['enabled' => (bool) ($r['enabled'] ?? false), 'images' => max(1, min(3, (int) ($r['images'] ?? 2))), 'min_interval_s' => max(5, min(3600, (int) ($r['min_interval_s'] ?? 30))),
-            'suppress_none' => (bool) ($r['suppress_none'] ?? false), 'ack_at' => $r['ack_at'] ?? null, 'ack_by' => $r['ack_by'] ?? null];
+            'suppress_none' => (bool) ($r['suppress_none'] ?? false), 'ack_at' => $r['ack_at'] ?? null, 'ack_by' => $r['ack_by'] ?? null,
+            // Alerte « après analyse » : la notification attend le verdict de l'IA (au plus gate_wait_s) et n'est PAS envoyée si l'IA ne reconnaît rien. En cas de doute (panne, délai, quota) l'alerte part quand même.
+            'gate' => (bool) ($r['gate'] ?? false), 'gate_wait_s' => max(5, min(60, (int) ($r['gate_wait_s'] ?? 20))),
+            // Réglage automatique de la sensibilité d'après les verdicts : off | suggest | auto (voir AiTuner).
+            'tune' => in_array($t = $r['tune'] ?? 'off', ['off', 'suggest', 'auto'], true) ? $t : 'off', 'tune_baseline' => isset($r['tune_baseline']) ? (int) $r['tune_baseline'] : null,
+            'tune_last_at' => $r['tune_last_at'] ?? null, 'tune_lock_until' => $r['tune_lock_until'] ?? null];
     }
 
     public static function cameraActive(object $camera): bool

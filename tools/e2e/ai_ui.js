@@ -98,6 +98,29 @@ function decrypt(bodyB64, ua, auth) {
   await page.locator('.evcard').first().click(); await page.waitForSelector('#evai:not([hidden])', { timeout: 10000 });
   ok(/IA.*personne.*Une personne passe/.test(await page.textContent('#evai')), 'détail de l\'événement : « ' + (await page.textContent('#evai')) + ' »');
 
+  // ===== Alerte « après analyse » : l'IA ne voit rien → aucune alerte ; l'IA voit quelqu'un → alerte =====
+  const dbq = (sql) => execFileSync('php', ['-r', '$p = new PDO("sqlite:" . $argv[1]); echo json_encode($p->query($argv[2])->fetchAll(PDO::FETCH_ASSOC));', W + '/db.sqlite', sql]).toString();
+  await page.goto('https://127.0.0.1/admin/ia'); await page.fill('#a_key', 'k-none'); await page.click('#a_save');
+  await page.waitForFunction(() => /enregistrés/.test(document.getElementById('a_msg').textContent), null, { timeout: 10000 });
+  const g1 = page.locator('.aicam').first(); await g1.locator('.ai-gate').selectOption('1'); await g1.locator('.ai-wait').fill('10'); await g1.locator('.ai-tune').selectOption('suggest'); await g1.locator('.js-save').click();
+  await page.waitForFunction(() => /Enregistré/.test(document.querySelector('.aicam span[aria-live]').textContent), null, { timeout: 8000 });
+  ok(true, 'caméra 1 : alerte « après analyse » (attente 10 s) et réglage du seuil en mode proposition');
+  await sleep(8000);
+  const seenG = new Set((await events()).map((e) => e.id));
+  const held = await waitEvent((e) => !seenG.has(e.id) && e.camera_id === 1 && e.ai === 'none', 150000);
+  ok(!!held && held.type === 'motion', 'l\'IA ne reconnaît rien (feuilles agitées) : l\'événement est enregistré, type « mouvement »');
+  await sleep(16000);                                                                                              // plus que l'attente de 10 s : si une alerte devait partir, elle serait partie
+  const lg = JSON.parse(dbq(`select outcome, count(*) n from notification_log where event_id = ${held.id} group by outcome`));
+  ok(lg.some((r) => r.outcome === 'skipped:ai-none') && !lg.some((r) => r.outcome === 'queued'), 'aucune alerte envoyée pour cet événement, retenue tracée : ' + JSON.stringify(lg));
+  await page.goto('https://127.0.0.1/admin/ia');
+  ok(/retenue/.test(await page.locator('.aicam').first().textContent()), 'écran IA : « alerte(s) retenue(s) par l\'IA » affichée');
+  await page.fill('#a_key', 'k-person'); await page.click('#a_save'); await page.waitForFunction(() => /enregistrés/.test(document.getElementById('a_msg').textContent), null, { timeout: 10000 });
+  const nP = pushes().length; const seenG2 = new Set((await events()).map((e) => e.id));
+  const real = await waitEvent((e) => !seenG2.has(e.id) && e.camera_id === 1 && e.ai === 'done', 150000);
+  ok(!!real && await waitPushes(nP + 1, 60000), 'l\'IA reconnaît une personne : l\'alerte part');
+  const mg = decrypt(pushes()[pushes().length - 1].body_b64, ua, auth);
+  ok(/Personne/.test(mg.body), 'alerte après analyse : « ' + mg.body.replace(/\n/g, ' / ') + ' »');
+
   // ===== Panne du fournisseur : l'événement existe et est notifié quand même =====
   await page.goto('https://127.0.0.1/admin/ia'); await page.fill('#a_key', 'k-down'); await page.click('#a_save');
   await page.waitForFunction(() => /enregistrés/.test(document.getElementById('a_msg').textContent), null, { timeout: 10000 });

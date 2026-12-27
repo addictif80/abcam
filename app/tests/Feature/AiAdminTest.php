@@ -185,6 +185,8 @@ it('notification : les préférences portent sur TOUT ce que l\'IA reconnaît (p
 
 it('notification : « rien de reconnu » n\'est supprimé que si l\'administrateur l\'a choisi pour cette caméra', function () {
     aiNotifierSetup($this);
+    Settings::set('ai_enabled', '1');
+    Settings::set('ai_api_key', 'sk-test', true);                                                              // l'IA doit être réellement active pour que son verdict compte
     $n = new Notifier;
     $mk = fn () => DB::table('events')->find(DB::table('events')->insertGetId(['camera_id' => $this->cam->id, 'started_at' => now('UTC')->format('Y-m-d H:i:s'), 'type' => 'motion', 'source' => 'ai', 'ai_status' => 'none', 'description' => 'Feuilles.']));
     expect($n->handle($mk()))->toBe(1);                                                                                                       // par défaut : toujours notifié

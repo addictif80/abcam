@@ -78,3 +78,19 @@ Avertissement RGPD, clé (jamais réaffichée), modèle, quota, **Tester la conn
 * L'attente de l'IA par les notifications est fixe (12 s) ; au-delà l'alerte part en « Mouvement » et la réponse tardive enrichit seulement l'événement.
 * Courte fenêtre (≈ 1 s) entre la création de l'événement et sa marque « en attente » pendant laquelle une notification pourrait partir sans attendre l'IA.
 * Pas de modèle local fourni (interface prête).
+
+## Alerte « après analyse » et réglage du seuil (ajout)
+
+**Alerte après analyse** (par caméra, écran IA) : la notification attend le verdict de l'IA (5 à 60 s, 20 par défaut) et n'est PAS envoyée si l'IA a vu le mouvement et n'y a rien reconnu (feuilles, ombres, insectes, phares). En mode « immédiat » (défaut), l'alerte part tout de suite et l'IA la précise ensuite.
+* **Fail-open** : panne, délai dépassé, quota, clé refusée, coupure, IA désactivée → l'alerte part quand même. Une défaillance de l'IA ne fait jamais perdre une alerte.
+* Une rafale (délai minimal entre deux analyses) hérite du verdict de l'analyse précédente de la caméra : un arbre dans le vent ne réveille plus personne dix fois de suite.
+* L'attente d'une caméra ne retarde plus les autres (le notificateur reporte l'événement sans bloquer les suivants).
+* Chaque alerte retenue est tracée (`notification_log`, « skipped:ai-none ») et comptée dans l'écran IA.
+
+**Réglage du seuil** (par caméra : désactivé / « je propose, vous décidez » / automatique) :
+* L'IA sait qu'une alerte est **fausse**, jamais qu'une détection a été **manquée**. On ne corrige donc que dans le sens « moins sensible », et on revient vers votre réglage quand les fausses alertes disparaissent.
+* Baisse d'un cran si ≥ 70 % de fausses alertes sur ≥ 25 événements jugés ; remontée si ≤ 15 % sur ≥ 40. Un changement par 24 h, jamais plus sensible que votre réglage (la « base »), jamais plus de 3 crans en dessous, jamais sous 2.
+* **Garde-fou** : 3 jours après une baisse, si les détections confirmées par l'IA ont chuté de plus de 60 %, la baisse est annulée et le réglage automatique suspendu 7 jours.
+* Un réglage manuel de la sensibilité devient la nouvelle base.
+* **Zone suspecte** : quand les fausses alertes se concentrent au même endroit (arbre, drapeau), l'écran propose « Ignorer cette zone » (ajoute un masque, jamais automatique).
+* Historique de chaque changement dans l'écran IA et dans le journal d'audit.

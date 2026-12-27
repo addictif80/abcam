@@ -8,3 +8,4 @@ Schedule::command('nvr:sync-cameras')->everyMinute()->withoutOverlapping(5);
 Schedule::command('nvr:house-mode')->everyMinute()->withoutOverlapping(5);               // filet de sécurité : le service nvr-notifier suit aussi le planning
 Schedule::command('nvr:push-cleanup')->dailyAt('04:10');
 Schedule::command('nvr:stats-rollup')->everyTenMinutes()->withoutOverlapping(5);          // avant la purge de rétention : les cumuls survivent aux événements
+Schedule::command('nvr:ai-tune')->hourly()->withoutOverlapping(10);                   // règle la sensibilité d'après les verdicts de l'IA (caméras où c'est activé)

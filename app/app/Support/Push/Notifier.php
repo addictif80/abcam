@@ -60,6 +60,34 @@ final class Notifier
         return $t !== [] ? $t : [$this->typeOf($event)];
     }
 
+    /**
+     * Verdict de l'IA applicable à cet événement : 'done' | 'none' | null (pas de verdict). Un événement que l'IA n'a pas analysé parce qu'une analyse
+     * venait d'avoir lieu sur la même caméra (délai minimal) hérite du verdict de celle-ci : une rafale de feuilles agitées ne réveille donc personne.
+     */
+    private function verdict(object $event, Camera $cam, array $cfg): ?string
+    {
+        $s = $event->ai_status ?? null;
+        if ($s === 'done' || $s === 'none') {
+            return $s;
+        }
+        if ($s === 'skipped:interval' && $cfg['gate'] && \App\Support\Ai::cameraActive($cam)) {
+            $since = CarbonImmutable::parse($event->started_at, 'UTC')->subSeconds(max(60, $cfg['min_interval_s'] * 2))->format('Y-m-d H:i:s');
+            $prev = DB::table('events')->where('camera_id', $cam->id)->where('id', '<', $event->id)->where('started_at', '>=', $since)->whereIn('ai_status', ['done', 'none'])->orderByDesc('id')->value('ai_status');
+
+            return $prev ?: null;
+        }
+
+        return null;
+    }
+
+    /** Durée pendant laquelle on attend le verdict de l'IA avant d'alerter : longue si l'alerte est conditionnée à l'IA, courte sinon. */
+    private function aiWait(Camera $cam): int
+    {
+        $cfg = \App\Support\Ai::camera(is_array($cam->ai) ? $cam->ai : null);
+
+        return $cfg['gate'] && \App\Support\Ai::cameraActive($cam) ? $cfg['gate_wait_s'] : self::AI_WAIT;
+    }
+
     /** L'analyse par IA de cette caméra est-elle active (global + caméra) ? */
     private function aiActive(Camera $cam): bool
     {
@@ -139,8 +167,13 @@ final class Notifier
         $type = $this->typeOf($event);
         $types = $this->typesOf($event);
         $sent = 0;
-        // L'IA a répondu « rien de reconnu » et l'administrateur a choisi de ne pas notifier ces probables fausses alertes pour cette caméra.
-        if (($event->ai_status ?? null) === 'none' && (\App\Support\Ai::camera(is_array($cam->ai) ? $cam->ai : null)['suppress_none'])) {
+        $aiCfg = \App\Support\Ai::camera(is_array($cam->ai) ? $cam->ai : null);
+        $verdict = $this->verdict($event, $cam, $aiCfg);
+        // « Après analyse » (gate) ou « ne pas notifier quand rien n'est reconnu » : l'IA a vu le mouvement et n'y a rien trouvé → pas d'alerte.
+        // Toute autre issue (panne, délai, quota, coupure, pas d'IA) laisse partir l'alerte : une défaillance de l'IA ne fait JAMAIS perdre une alerte.
+        if ($verdict === 'none' && \App\Support\Ai::cameraActive($cam) && ($aiCfg['gate'] || $aiCfg['suppress_none'])) {
+            $this->log(0, $event->id, $cam->id, 'alert', 'skipped:ai-none');                      // trace (personne 0 = toutes) : « alerte retenue par l'IA »
+
             return 0;
         }
         foreach (DB::table('push_subscriptions')->distinct()->pluck('user_id') as $uid) {
@@ -199,22 +232,40 @@ final class Notifier
         return $sent;
     }
 
-    /** Traite les nouveaux événements (au plus 50 par passage). Un événement sans image récente attend quelques secondes si quelqu'un veut l'image. */
+    /**
+     * Traite les nouveaux événements (au plus 50 par passage). Un événement dont l'image ou le verdict de l'IA est attendu est REPORTÉ sans bloquer les
+     * suivants (d'autres caméras ne doivent pas attendre l'IA d'une caméra lente) : le curseur n'avance que sur la suite continue des événements traités.
+     */
     public function pump(): int
     {
         $last = $this->lastId();
         $n = 0;
+        $blocked = false;
+        $cams = [];
         $wantImage = DB::table('notification_prefs')->where('with_image', true)->exists();
         foreach (DB::table('events')->where('id', '>', $last)->orderBy('id')->limit(50)->get() as $e) {
-            $age = $this->now()->diffInSeconds(CarbonImmutable::parse($e->started_at, 'UTC'), true);
-            if ($wantImage && ! $e->image_path && $age < self::IMAGE_WAIT) {
-                break;                                                    // l'image est capturée dans la seconde qui suit la détection
+            if (\Illuminate\Support\Facades\Cache::has('notifier:done:'.$e->id)) {
+                if (! $blocked) {
+                    \App\Support\Settings::set('notifier_last_event_id', (string) $e->id);
+                }
+
+                continue;
             }
-            if (($e->ai_status ?? null) === 'pending' && $age < self::AI_WAIT) {
-                break;                                                    // l'IA analyse : on lui laisse quelques secondes, jamais plus (puis alerte « mouvement »)
+            $age = $this->now()->diffInSeconds(CarbonImmutable::parse($e->started_at, 'UTC'), true);
+            $cam = $cams[$e->camera_id] ??= Camera::find($e->camera_id);
+            $wait = ($wantImage && ! $e->image_path && $age < self::IMAGE_WAIT)                                   // l'image est capturée dans la seconde qui suit la détection
+                || (($e->ai_status ?? null) === 'pending' && $cam && $age < $this->aiWait($cam));                // l'IA analyse : on lui laisse le temps prévu pour cette caméra, jamais plus
+            if ($wait) {
+                $blocked = true;
+
+                continue;
             }
             $n += $this->handle($e);
-            \App\Support\Settings::set('notifier_last_event_id', (string) $e->id);
+            if ($blocked) {
+                \Illuminate\Support\Facades\Cache::put('notifier:done:'.$e->id, 1, 3600);
+            } else {
+                \App\Support\Settings::set('notifier_last_event_id', (string) $e->id);
+            }
         }
 
         return $n;
