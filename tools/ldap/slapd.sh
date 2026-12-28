@@ -40,6 +40,8 @@ CONF
     user dave "Dave Lecteur" 1003 davepw dave@example.com; echo
     user carol "Carol SansGroupe" 1004 carolpw carol@example.com; echo
     user eve "Eve (sans mail)" 1005 evepw ""; echo
+    user frank "Frank Doublon" 1006 frankpw dup@example.com; echo
+    user grace "Grace Doublon" 1007 gracepw dup@example.com; echo
     for g in "nvr_admins 2001 alice" "nvr_users 2002 bob eve" "nvr_viewers 2003 dave" "autre_groupe 2004 carol"; do set -- $g
       printf 'dn: cn=%s,cn=groups,dc=test,dc=local\nobjectClass: posixGroup\ncn: %s\ngidNumber: %s\n' "$1" "$1" "$2"; for m in "${@:3}"; do printf 'memberUid: %s\n' "$m"; done; echo
     done

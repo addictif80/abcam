@@ -36,7 +36,7 @@
     $u = auth()->user();
     $on = fn (string $p) => $p === '/' ? request()->is('/') : request()->is(ltrim($p, '/'), ltrim($p, '/').'/*');
     $main = [['/', 'Direct', 'live'], ['/vue', 'Vue d\'ensemble', 'site'], ['/lecture', 'Relecture', 'play'], ['/evenements', 'Événements', 'events'], ['/statistiques', 'Statistiques', 'stats']];
-    $admin = $u->isAdmin() ? [['/cameras', 'Caméras', 'cam'], ['/modes', 'Modes', 'home'], ['/utilisateurs', 'Utilisateurs', 'users'], ['/personnes', 'Personnes', 'face']] : [];
+    $admin = $u->isAdmin() ? [['/cameras', 'Caméras', 'cam'], ['/modes', 'Modes', 'home'], ['/utilisateurs', 'Utilisateurs', 'users'], ['/personnes', 'Personnes', 'face'], ['/invitations', 'Invitations', 'mail']] : [];
     if ($u->isSuperAdmin()) { $admin[] = ['/admin/ia', 'Analyse par IA', 'ai']; $admin[] = ['/admin/ecrans', 'Écrans d\'affichage', 'site']; $admin[] = ['/admin/sauvegarde', 'Sauvegarde', 'backup']; $admin[] = ['/admin/mises-a-jour', 'Mises à jour', 'update']; $admin[] = ['/admin/acces', 'Accès et annuaire', 'shield']; }
     $acct = [['/notifications', 'Notifications', 'bell'], ['/compte', 'Mon compte', 'user']];
     $tabs = [['/', 'Direct', 'live'], ['/lecture', 'Relecture', 'play'], ['/evenements', 'Événements', 'events'], ['/statistiques', 'Stats', 'stats']];

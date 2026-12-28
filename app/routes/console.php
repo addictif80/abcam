@@ -9,5 +9,6 @@ Schedule::command('nvr:house-mode')->everyMinute()->withoutOverlapping(5);      
 Schedule::command('nvr:push-cleanup')->dailyAt('04:10');
 Schedule::command('nvr:stats-rollup')->everyTenMinutes()->withoutOverlapping(5);          // avant la purge de rétention : les cumuls survivent aux événements
 Schedule::command('nvr:ai-tune')->hourly()->withoutOverlapping(10);                   // règle la sensibilité d'après les verdicts de l'IA (caméras où c'est activé)
+Schedule::command('nvr:invitations-purge')->dailyAt('04:15');                                // invitations terminées depuis plus de 90 jours : adresses et noms supprimés
 Schedule::command('nvr:update-watch')->hourlyAt(40)->withoutOverlapping(5);                     // nouvelle version disponible, mise à jour annulée ou en échec
 Schedule::command('nvr:offsite-watch')->hourlyAt(25)->withoutOverlapping(5);              // alerte les administrateurs : copie hors site absente, en retard ou en échec, intégrité compromise

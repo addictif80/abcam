@@ -175,6 +175,41 @@ def lookup(cfg: Cfg, login: str) -> dict | None:
         svc.unbind()
 
 
+MAIL_RE = __import__("re").compile(r"[a-z0-9._%+'\-]{1,64}@[a-z0-9.\-]{1,190}\.[a-z]{2,24}")
+
+
+def find_by_mail(cfg: Cfg, mail: str) -> dict | None:
+    """Retrouve un compte de l'annuaire par son ADRESSE E-MAIL (lecture seule, compte de service). Sert à vérifier une invitation : on ne crée ni ne modifie rien dans l'annuaire.
+    @return None = aucun compte ; {"ambiguous": True} = plusieurs comptes (jamais de choix au hasard) ; sinon identité, avec "authorized": False si le compte n'est dans aucun groupe NVR."""
+    mail = (mail or "").strip().lower()
+    if len(mail) > 254 or not MAIL_RE.fullmatch(mail):
+        return None
+    svc = _service(cfg)
+    try:
+        flt = f"(&{cfg.user_filter.replace('{login}', '*')}({cfg.attr_mail}={escape_filter_chars(mail)}))"
+        if not svc.search(cfg.user_base, flt, search_scope=SUBTREE, attributes=["uid", cfg.attr_mail, cfg.attr_name], size_limit=3, time_limit=8):
+            if svc.result and svc.result.get("result") not in (0, 4):
+                raise Unavailable(f"Recherche par adresse impossible : {svc.result.get('description')}")
+        entries = [e for e in svc.response or [] if e.get("type") == "searchResEntry"]
+        if not entries:
+            return None
+        if len(entries) > 1:
+            return {"ambiguous": True}
+        e = entries[0]
+        uid = (_attr(e, "uid") or "").lower()
+        if not LOGIN_RE.match(uid):
+            return None
+        got = _attr(e, cfg.attr_mail)
+        if not got or got.strip().lower() != mail:                              # le filtre a répondu mais l'adresse exacte ne correspond pas : on ne devine pas
+            return None
+        ident = _identity(svc, cfg, uid, e["dn"], e)
+        if ident is None:
+            return {"found": True, "authorized": False, "login": uid, "name": (_attr(e, cfg.attr_name) or uid)[:120], "email": got, "role": None, "groups": []}
+        return {**ident, "found": True, "authorized": True}
+    finally:
+        svc.unbind()
+
+
 def self_test(cfg: Cfg) -> list[str]:
     """Connexion TLS + bind du compte de service + lecture des bases + présence des trois groupes."""
     c = _service(cfg)

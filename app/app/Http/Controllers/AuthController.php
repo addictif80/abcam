@@ -6,6 +6,7 @@ use App\Models\User;
 use App\Support\Audit;
 use App\Support\Auth\Devices;
 use App\Support\Auth\EmailCodes;
+use App\Support\Invitations;
 use App\Support\Auth\RecoveryCodes;
 use App\Support\Directory\Directory;
 use App\Support\Directory\DirectoryRefused;
@@ -75,6 +76,13 @@ class AuthController extends Controller
             Audit::record('ldap_unavailable', $existing?->id, $login, mb_substr($e->getMessage(), 0, 200));
 
             return back()->withInput(['login' => $login])->withErrors(['login' => 'L\'annuaire est momentanément injoignable. Réessayez, ou utilisez le compte local de secours.']);
+        }
+        // Réglage « invitation obligatoire » : un NOUVEAU compte de l'annuaire (jamais connecté) doit être passé par le lien d'une invitation qui lui est destinée.
+        // Vérifié APRÈS le mot de passe : on ne renseigne personne sur l'existence d'un compte sans connaître son mot de passe.
+        if (! $existing && Invitations::required() && ! (($i = Invitations::fromSession($request)) && Invitations::belongsTo($i, $identity->login, $identity->email))) {
+            Audit::record('login_invite_required', null, $identity->login);
+
+            return back()->withInput(['login' => $login])->withErrors(['login' => 'Un premier accès nécessite une invitation de l\'administrateur : demandez-en une, puis ouvrez le lien reçu par e-mail.']);
         }
         $user = $this->provision($identity);
         if ($user->isDisabled()) {
@@ -242,14 +250,20 @@ class AuthController extends Controller
         Devices::grant($user, $request, $remember, $trust);
         Audit::record('login_ok', $user->id, $user->login, trim(($how ? $how.'; ' : '').($remember ? 'connexion persistante; ' : '').($trust ? 'appareil de confiance' : ''), '; '));
 
+        // Invitation ouverte par le lien : les droits préparés s'appliquent maintenant, à CE compte seulement (identifiant et adresse e-mail identiques à l'invitation).
+        $welcome = Invitations::acceptFromSession($request, $user);
+
         // Premier passage d'un compte de l'annuaire : on génère ses codes de récupération, affichés une seule fois sur « Mon compte ».
         if ($user->source === 'ldap' && ! RecoveryCodes::ever($user)) {
             $request->session()->flash('recovery_codes', RecoveryCodes::regenerate($user));
+            if ($welcome) {
+                $request->session()->flash('welcome_next', true);                       // après avoir noté les codes, la suite guidée
+            }
 
             return redirect('/compte');
         }
 
-        return redirect()->intended('/');
+        return $welcome ? redirect('/bienvenue') : redirect()->intended('/');
     }
 
     public function logout(Request $request)

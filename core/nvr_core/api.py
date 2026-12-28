@@ -358,6 +358,11 @@ class Service:
         try:
             if path == "/ldap/authenticate":
                 return 200, {"identity": ldapdir.authenticate(cfg, str(body.get("login", "")), str(body.get("password", "")))}
+            if path == "/ldap/find-by-mail":
+                r = ldapdir.find_by_mail(cfg, str(body.get("mail", "")))
+                if r is None:
+                    return 404, {"error": "introuvable"}
+                return (409, {"error": "ambigu"}) if r.get("ambiguous") else (200, {"identity": r})
             if path == "/ldap/lookup":
                 ident = ldapdir.lookup(cfg, str(body.get("login", "")))
                 return (200, {"identity": ident}) if ident else (404, {"error": "introuvable"})
@@ -503,7 +508,7 @@ class Service:
                 return self.ai_test(body)
             if method == "GET" and path == "/ai/status":
                 return 200, (self.ai.status() if self.ai else {"enabled": False})
-            if method == "POST" and path in ("/ldap/authenticate", "/ldap/lookup", "/ldap/test"):
+            if method == "POST" and path in ("/ldap/authenticate", "/ldap/lookup", "/ldap/find-by-mail", "/ldap/test"):
                 return self.ldap(path, body)
             if method == "POST" and path == "/frame":
                 return self.timeline_frame(body)

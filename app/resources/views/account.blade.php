@@ -12,6 +12,7 @@
     <p class="muted">Gardez-les en lieu sûr (gestionnaire de mots de passe, papier). Chacun ne sert qu'une fois et remplace le code reçu par e-mail si vous n'avez plus accès à votre messagerie.
         <b>Ils ne seront plus jamais affichés.</b></p>
     <pre id="codelist" style="font-size:1.05rem;line-height:1.6">{{ implode("\n", $codes) }}</pre>
+    @if(session('welcome_next'))<p style="margin:.6rem 0 0"><a class="btn" href="/bienvenue">J'ai noté mes codes : la suite →</a></p>@endif
 </div>
 @endif
 

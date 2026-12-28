@@ -35,6 +35,10 @@ Route::middleware([EnsureInstalled::class])->group(function () {
     Route::post('/installation/jeton', [SetupController::class, 'unlock'])->middleware('throttle:5,1,setup-token:');
     Route::post('/installation/terminer', [SetupController::class, 'finish'])->middleware('throttle:10,1,setup-finish:');
 
+    // Invitation par e-mail : le lien n'authentifie personne ; réponse identique pour toute invitation invalide ; débit limité.
+    Route::get('/invitation/{token}', [\App\Http\Controllers\InvitationController::class, 'show'])->where('token', '[A-Za-z0-9_-]{1,100}')->middleware('throttle:30,1,invite-show:');
+    Route::post('/invitation/connexion', [\App\Http\Controllers\InvitationController::class, 'login'])->middleware('throttle:30,1,invite-login:');
+
     Route::get('/connexion', [AuthController::class, 'showLogin'])->name('login');
     Route::post('/connexion', [AuthController::class, 'login'])->middleware('throttle:30,1,login-pw:');
     Route::get('/connexion/code', [AuthController::class, 'showCode']);
@@ -112,6 +116,16 @@ Route::middleware([EnsureInstalled::class])->group(function () {
             Route::post('/cameras/{camera}', 'camera')->whereNumber('camera')->middleware('throttle:30,1,faces-cam:');
             Route::post('/tout-effacer', 'eraseAll')->middleware('throttle:3,1,faces-erase:');
         });
+        Route::get('/bienvenue', [\App\Http\Controllers\InvitationController::class, 'welcome'])->middleware('throttle:60,1,welcome:');
+        // Invitations : administrateurs (un administrateur de l'annuaire n'invite que des comptes non administrateurs) ; l'obligation d'invitation : super-administrateur.
+        Route::middleware('role:admin')->prefix('invitations')->controller(\App\Http\Controllers\InvitationAdminController::class)->group(function () {
+            Route::get('/', 'page');
+            Route::get('/liste', 'list')->middleware('throttle:120,1,inv-list:');
+            Route::post('/', 'create')->middleware('throttle:20,1,inv-create:');
+            Route::post('/{id}/renvoyer', 'resend')->whereNumber('id')->middleware('throttle:10,1,inv-resend:');
+            Route::post('/{id}/revoquer', 'revoke')->whereNumber('id')->middleware('throttle:20,1,inv-revoke:');
+        });
+        Route::post('/invitations/obligation', [\App\Http\Controllers\InvitationAdminController::class, 'setRequired'])->middleware(['super', 'throttle:10,1,inv-required:']);
         Route::middleware('super')->prefix('admin/mises-a-jour')->controller(\App\Http\Controllers\UpdateAdminController::class)->group(function () {
             Route::get('/', 'page');
             Route::get('/etat', 'state')->middleware('throttle:120,1,adm-upd-state:');

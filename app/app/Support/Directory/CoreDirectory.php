@@ -64,6 +64,23 @@ class CoreDirectory implements Directory
         };
     }
 
+    public function findByMail(string $mail): ?DirectoryMatch
+    {
+        [$code, $r] = $this->call('/ldap/find-by-mail', ['mail' => $mail]);
+        if ($code === 404) {
+            return null;
+        }
+        if ($code === 409) {
+            throw new DirectoryAmbiguous('Plusieurs comptes de l\'annuaire ont cette adresse.');
+        }
+        if ($code !== 200 || ! isset($r['identity'])) {
+            throw new DirectoryUnavailable((string) ($r['error'] ?? 'Réponse inattendue du service.'));
+        }
+        $i = $r['identity'];
+
+        return new DirectoryMatch((string) $i['login'], (string) ($i['name'] ?? $i['login']), (string) ($i['email'] ?? $mail), ! empty($i['authorized']), $i['role'] ?? null);
+    }
+
     /** @return list<string> @throws DirectoryUnavailable */
     public function selfTest(): array
     {

@@ -46,6 +46,28 @@ class FakeDirectory implements Directory
         return $id;
     }
 
+    public function findByMail(string $mail): ?\App\Support\Directory\DirectoryMatch
+    {
+        if ($this->down) {
+            throw new DirectoryUnavailable('annuaire en panne (simulé)');
+        }
+        $found = [];
+        foreach ($this->users as $login => $u) {
+            if (isset($u['email']) && strcasecmp($u['email'], trim($mail)) === 0) {
+                $found[] = [$login, $u];
+            }
+        }
+        if (count($found) > 1) {
+            throw new \App\Support\Directory\DirectoryAmbiguous('plusieurs comptes (simulé)');
+        }
+        if (! $found) {
+            return null;
+        }
+        [$login, $u] = $found[0];
+
+        return new \App\Support\Directory\DirectoryMatch($login, $u['name'] ?? ucfirst($login), $u['email'], ($u['role'] ?? null) !== null, $u['role'] ?? null);
+    }
+
     public function lookup(string $login): ?Identity
     {
         $this->lookups++;

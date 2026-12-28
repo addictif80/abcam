@@ -105,3 +105,47 @@ def test_verification_reelle_chaine_et_nom_du_serveur(monkeypatch):
     with pytest.raises(Unavailable):
         ldapdir.authenticate(cfg(host="127.0.0.1", verify=True), "bob", "bobpw")                                  # chaîne approuvée MAIS nom absent du certificat
     assert ldapdir.authenticate(cfg(host="ldap.test.local", verify=True, port=3890, security="starttls"), "bob", "bobpw")["role"] == "user"
+
+
+# ---- recherche par adresse e-mail (vérification d'une invitation) -------------------------------------------------------------------------------------------
+
+def test_recherche_par_adresse_retrouve_le_compte_et_son_role():
+    r = ldapdir.find_by_mail(cfg(), "bob@example.com")
+    assert r["login"] == "bob" and r["authorized"] is True and r["role"] == "user" and r["name"] == "Bob Utilisateur" and r["email"] == "bob@example.com"
+    assert ldapdir.find_by_mail(cfg(), "  ALICE@Example.COM ")["role"] == "admin"                  # casse et espaces ignorés
+    assert ldapdir.find_by_mail(cfg(), "dave@example.com")["role"] == "viewer"
+
+
+def test_compte_hors_groupes_reconnu_mais_non_autorise():
+    r = ldapdir.find_by_mail(cfg(), "carol@example.com")
+    assert r == {"found": True, "authorized": False, "login": "carol", "name": "Carol SansGroupe", "email": "carol@example.com", "role": None, "groups": []}
+
+
+def test_adresse_inconnue_ou_ambigue():
+    assert ldapdir.find_by_mail(cfg(), "personne@example.com") is None
+    assert ldapdir.find_by_mail(cfg(), "dup@example.com") == {"ambiguous": True}                   # deux comptes : on ne choisit jamais au hasard
+
+
+@pytest.mark.parametrize("mail", ["", "*", "*@example.com", "bob@*", "bob@example.com)(uid=*", "b*b@example.com", "bob@example.com\nx", "bob", "@example.com", "a" * 300 + "@example.com", "bob@example", "bob)(|(uid=*)@example.com", "bo\x00b@example.com"])
+def test_adresse_piegee_jamais_interpretee_comme_filtre(mail):
+    assert ldapdir.find_by_mail(cfg(), mail) is None
+
+
+def test_recherche_par_adresse_sans_mot_de_passe_de_service_ou_serveur_absent():
+    with pytest.raises(Unavailable):
+        ldapdir.find_by_mail(cfg(host="203.0.113.1"), "bob@example.com")
+
+
+def test_route_du_service_pour_la_recherche_par_adresse(tmp_path, monkeypatch):
+    import json
+    from nvr_core.api import Config, Service
+    rt = tmp_path / "runtime.json"; rt.write_text(json.dumps({"scan_subnets": ["192.168.1.0/24"]}))
+    monkeypatch.setenv("NVR_RUNTIME_JSON", str(rt)); monkeypatch.setenv("NVR_STORAGE_ROOT", str(tmp_path / "v")); monkeypatch.setenv("NVR_REQUIRE_MOUNT", "0")
+    s = Service(Config())
+    raw = {"host": "127.0.0.1", "port": 6360, "security": "ldaps", "verify": False, "base_dn": "dc=test,dc=local", "bind_dn": "uid=svc,cn=users,dc=test,dc=local", "bind_password": "svcpw", "user_base": "", "user_filter": "(&(objectClass=posixAccount)(uid={login}))",
+           "group_base": "", "groups": {"admin": "nvr_admins", "user": "nvr_users", "viewer": "nvr_viewers"}, "attr_mail": "mail", "attr_name": "cn"}
+    c, r = s.dispatch("POST", "/ldap/find-by-mail", {"config": raw, "mail": "bob@example.com"})
+    assert c == 200 and r["identity"]["login"] == "bob" and "password" not in json.dumps(r).lower()
+    assert s.dispatch("POST", "/ldap/find-by-mail", {"config": raw, "mail": "x@example.com"})[0] == 404
+    assert s.dispatch("POST", "/ldap/find-by-mail", {"config": raw, "mail": "dup@example.com"})[0] == 409
+    assert s.dispatch("POST", "/ldap/find-by-mail", {"config": raw, "mail": "*"})[0] == 404
