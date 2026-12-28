@@ -43,6 +43,25 @@
     };
     box.querySelectorAll('input').forEach((i) => i.addEventListener('change', save));
   });
+  if ($('purgebox')) {                                                              // purge totale (super-administrateur) : confirmation à saisir, case distincte pour les verrouillés
+    const need = () => ($('purge_locked').checked ? 'PURGER TOUT' : 'PURGER');
+    const sync = () => { $('purge_need').textContent = need(); $('purge_go').disabled = $('purge_confirm').value.trim() !== need(); };
+    $('purge_locked').addEventListener('change', sync); $('purge_confirm').addEventListener('input', sync); sync();
+    const poll = async () => {
+      const r = await api('GET', '/stockage/purge-etat'); const s = r.data || {};
+      if (s.state === 'running') { $('purge_msg').textContent = 'Purge en cours… ' + (s.segments || 0) + ' enregistrement(s), ' + (s.events || 0) + ' événement(s) supprimés.'; setTimeout(poll, 2000); return; }
+      if (s.state === 'done') { $('purge_msg').textContent = '✔ Terminé : ' + s.segments + ' enregistrement(s) et ' + s.events + ' événement(s) supprimés (' + Math.round((s.bytes || 0) / 1048576) + ' Mo)' + (s.failed ? ', ' + s.failed + ' échec(s)' : '') + (s.kept_recent ? ' ; ' + s.kept_recent + ' segment(s) récent(s) épargné(s).' : '.'); $('purge_confirm').value = ''; sync(); }
+      else if (s.state === 'skipped') $('purge_msg').textContent = 'Volume vidéo absent : rien n\'a été supprimé.';
+      else if (s.state === 'error') $('purge_msg').textContent = 'La purge a échoué : voir les journaux de nvr-core.';
+    };
+    $('purge_go').addEventListener('click', async () => {
+      if (!confirm('Supprimer définitivement ' + ($('purge_locked').checked ? 'TOUS les enregistrements, y compris les éléments verrouillés' : 'tous les enregistrements non verrouillés') + ' de cette machine ?')) return;
+      $('purge_go').disabled = true; $('purge_msg').textContent = '…';
+      const r = await api('POST', '/stockage/purger', { include_locked: $('purge_locked').checked, confirm: $('purge_confirm').value });
+      if (r.status === 200) poll(); else { $('purge_msg').textContent = (r.data && r.data.message) || (r.status === 403 ? 'Reconnectez-vous (connexion récente exigée).' : r.status === 429 ? 'Trop d\'essais : patientez.' : 'Refusé.'); sync(); }
+    });
+    poll();
+  }
   if ($('retsave')) $('retsave').addEventListener('click', async () => { const r = await api('POST', '/stockage/retention', { retention_days: Number($('ret').value) }); $('recstate').textContent = r.status === 200 ? 'Conservation enregistrée.' : 'Valeur refusée (1 à 365 jours).'; });
   if ($('recstate')) api('GET', '/stockage/etat').then((r) => {
     if (r.status !== 200) { $('recstate').textContent = 'État du stockage indisponible.'; return; }

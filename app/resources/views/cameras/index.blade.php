@@ -37,6 +37,15 @@
         <p id="recstate" class="muted"></p>
         <p class="muted">Les segments et événements plus anciens sont supprimés automatiquement, sauf ceux que vous verrouillez.</p>
     </div>
+    @if(auth()->user()->isSuperAdmin())
+    <div class="card" id="purgebox" style="border-color:var(--bad)">
+        <h2 style="margin-top:0">Tout purger maintenant</h2>
+        <p style="margin:.2rem 0 .6rem">Supprime <b>immédiatement et définitivement</b> tous les enregistrements et événements (images, clips) de <b>cette machine</b>. La copie hors site n'est pas touchée. Le segment en cours d'écriture est épargné.</p>
+        <label class="row" style="gap:.5rem;margin:0 0 .6rem"><input type="checkbox" id="purge_locked"> Inclure aussi les éléments <b>verrouillés</b> (qui sont normalement protégés)</label>
+        <label style="display:block;max-width:22rem">Pour confirmer, saisissez <b id="purge_need">PURGER</b><input id="purge_confirm" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="20"></label>
+        <div class="row" style="margin-top:.6rem"><button type="button" id="purge_go" class="danger" disabled style="margin:0">Tout purger maintenant</button><span id="purge_msg" class="muted" aria-live="polite"></span></div>
+    </div>
+    @endif
 
     <h1>Ajouter</h1>
     @if(count($subnets) === 0)

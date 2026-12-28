@@ -23,6 +23,7 @@ from .recorder import RecorderManager, parse_cfg
 from .detector import MotionManager
 from . import ai as aimod
 from . import integrity as integritymod
+from . import retention
 from . import offsite as offsitemod
 from .light import LightError, LightService
 from . import ldapdir, media
@@ -117,6 +118,7 @@ class Service:
         ikey = integritymod.load_key(cfg.integrity_key) if self.db else None
         self.integrity = integritymod.Integrity(self.db, cfg.storage_root, ikey) if (ikey and self.db) else None
         integritymod.install(self.integrity)
+        self.purge_job: dict = {"state": "idle"}
         self.offsite = offsitemod.Replicator(self.db, {"vol": cfg.storage_root, "dump": cfg.dump_dir}) if self.db else None
         if self.offsite:
             self.offsite.integrity = self.integrity
@@ -346,6 +348,27 @@ class Service:
         except ldapdir.Unavailable as e:
             return 503, {"error": str(e)}
 
+    def purge_all_start(self, body: dict):
+        """Purge totale des enregistrements locaux, en tâche de fond (une seule à la fois). Demandée par le panneau après confirmation d'un super-administrateur."""
+        if not self.db or not self.rec:
+            return 503, {"error": "enregistrement non configuré"}
+        if self.purge_job.get("state") == "running":
+            return 409, {"error": "une purge est déjà en cours"}
+        include_locked = body.get("include_locked") is True
+        self.purge_job = {"state": "running", "include_locked": include_locked, "started_at": time.time(), "segments": 0, "events": 0, "failed": 0, "bytes": 0}
+
+        def work():
+            try:
+                r = retention.purge_all(self.db, self.cfg.storage_root, datetime.now(timezone.utc), include_locked, self.cfg.require_mount, grace_s=int(os.environ.get("NVR_PURGE_GRACE_S", "150")), progress=lambda p: self.purge_job.update(p))
+                self.purge_job.update(r)
+                self.purge_job.update({"state": "skipped" if r.get("skipped") else "done", "finished_at": time.time()})
+                log.warning("purge totale terminée : %s", {k: v for k, v in r.items()})
+            except Exception:  # noqa: BLE001
+                log.exception("purge totale")
+                self.purge_job.update({"state": "error", "finished_at": time.time()})
+        threading.Thread(target=work, daemon=True, name="purge-all").start()
+        return 202, {"ok": True}
+
     def offsite_api(self, method: str, action: str, body: dict):
         """Copie hors site : navigation (identifiants fournis, rien n'est enregistré), état et actions. Erreurs = codes courts, jamais de détail de la bibliothèque."""
         from .offsite_smb import SmbError
@@ -429,6 +452,10 @@ class Service:
                 return self.snapshot(body)
             if method == "POST" and path == "/sync":
                 return self.sync(body)
+            if method == "POST" and path == "/purge/all":
+                return self.purge_all_start(body)
+            if method == "GET" and path == "/purge/status":
+                return 200, dict(self.purge_job)
             if path.startswith("/offsite/"):
                 return self.offsite_api(method, path[len("/offsite/"):], body)
             if method == "POST" and path == "/ai/test":

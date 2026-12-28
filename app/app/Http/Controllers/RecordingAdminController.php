@@ -101,6 +101,44 @@ class RecordingAdminController extends Controller
         return response()->json(['ok' => true]);
     }
 
+    /**
+     * Purge TOTALE des enregistrements et événements LOCAUX (irréversible). Confirmation à saisir : « PURGER », et « PURGER TOUT » si les éléments verrouillés sont inclus.
+     * Le travail est fait par nvr-core (le processus web n'a aucun droit d'écriture sur le volume). La copie hors site n'est JAMAIS touchée.
+     */
+    public function purgeAll(Request $request): JsonResponse
+    {
+        $d = $request->validate(['include_locked' => ['required', 'boolean'], 'confirm' => ['required', 'string', 'max:20']]);
+        $need = $d['include_locked'] ? 'PURGER TOUT' : 'PURGER';
+        if (! hash_equals($need, trim((string) $d['confirm']))) {
+            return response()->json(['message' => 'Confirmation incorrecte : saisissez exactement « '.$need.' ».'], 422);
+        }
+        try {
+            [$code, $r] = $this->core->post('/purge/all', ['include_locked' => (bool) $d['include_locked']]);
+        } catch (CoreUnavailable) {
+            return response()->json(['message' => 'nvr-core injoignable : rien n\'a été supprimé.'], 503);
+        }
+        if ($code === 409) {
+            return response()->json(['message' => 'Une purge est déjà en cours.'], 409);
+        }
+        if ($code >= 300) {
+            return response()->json(['message' => 'Purge refusée par le service ('.($r['error'] ?? $code).').'], 502);
+        }
+        Audit::record('purge_all', $request->user()->id, $request->user()->login, $d['include_locked'] ? 'avec les éléments verrouillés' : 'sans les éléments verrouillés');
+
+        return response()->json(['ok' => true]);
+    }
+
+    public function purgeStatus(): JsonResponse
+    {
+        try {
+            [$code, $r] = $this->core->get('/purge/status', 5);
+        } catch (CoreUnavailable) {
+            return response()->json(['state' => 'unavailable'], 503);
+        }
+
+        return response()->json($code === 200 ? $r : ['state' => 'unavailable'])->header('Cache-Control', 'private, no-store');
+    }
+
     public function status(): JsonResponse
     {
         try {

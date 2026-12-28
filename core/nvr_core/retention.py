@@ -49,6 +49,51 @@ def purge_expired(db: Db, root: str, now: datetime, days: int, require_mount: bo
     return out
 
 
+def purge_all(db: Db, root: str, now: datetime, include_locked: bool = False, require_mount: bool = True, grace_s: int = 150, batch: int = 500, progress=None, should_stop=None) -> dict:
+    """Supprime TOUS les enregistrements et événements LOCAUX (fichiers, images, clips et lignes de la base). Action demandée explicitement par un super-administrateur.
+    Épargnés : les éléments verrouillés (sauf `include_locked`) et le segment en cours d'écriture (moins de `grace_s` secondes). Ne touche JAMAIS à la copie hors site.
+    Chaque suppression est inscrite au journal d'intégrité (suppression légitime). Rien n'est fait si le volume n'est pas monté."""
+    if not volume_ready(root, require_mount):
+        return {"skipped": "volume absent", "segments": 0, "events": 0, "failed": 0, "bytes": 0}
+    r = Path(root)
+    recent = to_db(now - timedelta(seconds=grace_s))
+    lock_sql = "" if include_locked else " AND locked = 0"
+    out = {"segments": 0, "events": 0, "failed": 0, "bytes": 0, "kept_recent": 0}
+    failed_ids: set[int] = set()
+    while not (should_stop and should_stop()):
+        skip = ",".join(str(i) for i in failed_ids) or "0"
+        rows = db.query(f"SELECT id, path, size FROM segments WHERE end_at < ?{lock_sql} AND id NOT IN ({skip}) ORDER BY start_at LIMIT ?", (recent, batch))
+        if not rows:
+            break
+        for row in rows:
+            if _unlink(r, row["path"]):
+                db.execute("DELETE FROM segments WHERE id = ?", (row["id"],))
+                out["segments"] += 1
+                out["bytes"] += int(row["size"] or 0)
+            else:
+                failed_ids.add(int(row["id"]))
+                out["failed"] += 1
+        if progress:
+            progress(dict(out))
+    failed_ev: set[int] = set()
+    while not (should_stop and should_stop()):
+        skip = ",".join(str(i) for i in failed_ev) or "0"
+        rows = db.query(f"SELECT id, image_path, thumb_path, clip_path, bbox_image_path FROM events WHERE started_at < ?{lock_sql} AND id NOT IN ({skip}) ORDER BY started_at LIMIT ?", (recent, batch))
+        if not rows:
+            break
+        for row in rows:
+            if all(_unlink(r, row[k]) for k in ("image_path", "thumb_path", "clip_path", "bbox_image_path") if row[k]):
+                db.execute("DELETE FROM events WHERE id = ?", (row["id"],))
+                out["events"] += 1
+            else:
+                failed_ev.add(int(row["id"]))
+                out["failed"] += 1
+        if progress:
+            progress(dict(out))
+    out["kept_recent"] = int((db.one("SELECT COUNT(*) AS n FROM segments WHERE end_at >= ?", (recent,)) or {"n": 0})["n"])
+    return out
+
+
 def free_up(db: Db, root: str, target_free: int, require_mount: bool = True, batch: int = 100) -> int:
     """Libère de l'espace en supprimant les plus anciens segments NON verrouillés jusqu'à `target_free` octets libres."""
     if not volume_ready(root, require_mount):

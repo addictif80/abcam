@@ -179,6 +179,11 @@ Route::middleware([EnsureInstalled::class])->group(function () {
             Route::post('/stockage/retention', 'retention')->middleware('throttle:20,1,rec-retention:');
             Route::get('/stockage/etat', 'status');
         });
+        // Purge TOTALE des enregistrements locaux : super-administrateur, connexion récente, confirmation à saisir (voir RecordingAdminController::purgeAll).
+        Route::middleware('super')->controller(\App\Http\Controllers\RecordingAdminController::class)->group(function () {
+            Route::post('/stockage/purger', 'purgeAll')->middleware('throttle:3,1,rec-purge:');
+            Route::get('/stockage/purge-etat', 'purgeStatus')->middleware('throttle:60,1,rec-purge-st:');
+        });
 
         Route::middleware('role:admin')->prefix('cameras')->controller(\App\Http\Controllers\CameraController::class)->group(function () {
             Route::get('/', 'index');
