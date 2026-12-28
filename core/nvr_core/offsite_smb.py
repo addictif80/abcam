@@ -16,14 +16,24 @@ import threading
 import uuid
 from datetime import datetime, timezone
 
-import smbclient
-from smbclient._io import SMBDirectoryIO
-from smbprotocol.connection import Connection
-from smbprotocol.exceptions import SMBAuthenticationError, SMBConnectionClosed, SMBException, SMBOSError, SMBResponseException, SMBUnsupportedFeature
-from smbprotocol.file_info import FileInformationClass
-from smbprotocol.open import CreateDisposition, FileAttributes, FilePipePrinterAccessMask, ImpersonationLevel, Open, ShareAccess
-from smbprotocol.session import Session
-from smbprotocol.tree import TreeConnect
+try:                                                      # bibliothèque OPTIONNELLE pour le service : si elle manque, seule la copie hors site est indisponible, nvr-core démarre quand même
+    import smbclient
+    from smbclient._io import SMBDirectoryIO
+    from smbprotocol.connection import Connection
+    from smbprotocol.exceptions import SMBAuthenticationError, SMBConnectionClosed, SMBException, SMBOSError, SMBResponseException, SMBUnsupportedFeature
+    from smbprotocol.file_info import FileInformationClass
+    from smbprotocol.open import CreateDisposition, FileAttributes, FilePipePrinterAccessMask, ImpersonationLevel, Open, ShareAccess
+    from smbprotocol.session import Session
+    from smbprotocol.tree import TreeConnect
+    AVAILABLE = True
+except Exception as _e:  # noqa: BLE001
+    AVAILABLE = False
+
+    class _Missing(Exception):
+        pass
+    SMBAuthenticationError = SMBConnectionClosed = SMBException = SMBOSError = SMBResponseException = SMBUnsupportedFeature = _Missing
+    smbclient = SMBDirectoryIO = Connection = FileInformationClass = CreateDisposition = FileAttributes = FilePipePrinterAccessMask = ImpersonationLevel = Open = ShareAccess = Session = TreeConnect = None
+    logging.getLogger("nvr.offsite.smb").warning("smbprotocol indisponible (%s) : copie hors site désactivée", type(_e).__name__)
 
 log = logging.getLogger("nvr.offsite.smb")
 CONNECT_TIMEOUT = 15
@@ -199,6 +209,8 @@ def _list_shares_rpc(host: str, port: int, user: str, password: str) -> list[dic
 
 class SmbDest:
     def __init__(self, host: str, user: str, password: str, port: int = 445, share: str | None = None, base: str = "", domain: str = "", local_name: str = "nvr"):
+        if not AVAILABLE:
+            raise SmbError("protocol", "bibliotheque smbprotocol absente : relancez install.sh")
         if not re.fullmatch(r"[A-Za-z0-9._\-]{1,253}", host or ""):
             raise SmbError("protocol", "adresse invalide")
         self.host, self.user, self.password, self.port = host, user, password, int(port)

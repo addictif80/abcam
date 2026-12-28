@@ -61,6 +61,16 @@ class Face:
     size: int
 
 
+def cv_ok(timeout: int = 60) -> bool:
+    """OpenCV s'importe-t-il correctement ? Essayé dans un PROCESSUS À PART : si l'import échoue ou plante (bibliothèque absente ou incompatible), nvr-core n'en souffre pas."""
+    import subprocess
+    import sys
+    try:
+        return subprocess.run([sys.executable, "-c", "import cv2, numpy; cv2.FaceDetectorYN, cv2.FaceRecognizerSF"], capture_output=True, timeout=timeout).returncode == 0
+    except Exception:  # noqa: BLE001
+        return False
+
+
 class CvEngine:
     """Détection + extraction d'empreinte par OpenCV. `available()` est faux si OpenCV ou les modèles manquent : la fonction reste alors simplement inactive."""
 

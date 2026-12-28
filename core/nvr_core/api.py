@@ -122,10 +122,15 @@ class Service:
         self.purge_job: dict = {"state": "idle"}
         self.cam_regions: dict[int, tuple[list, list]] = {}           # caméra -> (zones, masques) de détection : aussi appliqués avant toute analyse de visages
         engine = None
-        try:
-            engine = facesmod.CvEngine(os.environ.get("NVR_FACE_MODELS", "/opt/nvr/models"))
-        except Exception as e:  # noqa: BLE001 — OpenCV ou modèles absents : la fonction reste simplement éteinte
-            log.info("reconnaissance de visages indisponible (%s)", type(e).__name__)
+        models = os.environ.get("NVR_FACE_MODELS", "/opt/nvr/models")
+        if (Path(models) / "face_recognition_sface_2021dec.onnx").is_file():             # rien à essayer sans les modèles
+            try:
+                if facesmod.cv_ok():
+                    engine = facesmod.CvEngine(models)
+                else:
+                    log.warning("OpenCV indisponible : reconnaissance de visages éteinte")
+            except Exception as e:  # noqa: BLE001 — OpenCV ou modèles absents : la fonction reste simplement éteinte
+                log.warning("reconnaissance de visages indisponible (%s)", type(e).__name__)
         self.faces = facesmod.Faces(self.db, cfg.storage_root, engine, grab=self._grab_frame, regions=lambda cid: self.cam_regions.get(cid, ([], [])), tz=os.environ.get("NVR_TZ", "Europe/Paris")) if self.db else None
         self.offsite = offsitemod.Replicator(self.db, {"vol": cfg.storage_root, "dump": cfg.dump_dir}) if self.db else None
         if self.offsite:
