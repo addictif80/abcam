@@ -367,7 +367,7 @@ class Service:
                 threading.Thread(target=self.offsite.verify if action == "verify" else self.offsite.restore_test, daemon=True, name="offsite-" + action).start()
                 return 202, {"ok": True}
         except SmbError as e:
-            return 200, {"ok": False, "code": e.code}
+            return 200, {"ok": False, "code": e.code, "detail": re.sub(r"[^A-Za-z0-9_ ().:x-]", "", e.detail or "")[:80]}      # détail technique pour le diagnostic : jamais d'adresse ni d'identifiant
         except Exception:  # noqa: BLE001
             log.exception("copie hors site : %s", action)
             return 200, {"ok": False, "code": "protocol"}

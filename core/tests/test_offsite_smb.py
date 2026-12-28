@@ -77,7 +77,7 @@ def test_envoi_interrompu_ne_laisse_ni_fichier_ni_temporaire(smb_server):
             if Boom.n > 3:
                 raise OSError("coupure")
             return os.urandom(65536)
-    with pytest.raises(SmbError):
+    with pytest.raises(OSError):                                                              # erreur de lecture LOCALE : relancée telle quelle (pas une panne du serveur)
         d.upload("ev/cam1/coupe.enc", Boom())
     assert d.stat("ev/cam1/coupe.enc") is None
     assert not [n for n in d.listing("ev/cam1") if n.endswith(".part")]
@@ -133,8 +133,47 @@ def test_acces_concurrents_sans_melange(smb_server):
 def test_reconnexion_apres_coupure(smb_server):
     d = dest(smb_server)
     d.upload("re/a", io.BytesIO(b"1"))
-    d.conn.sock.close()                                                                       # coupure brutale de la liaison
+    for c in list(d._cache.values()):                                                         # coupure brutale de la liaison
+        c.transport._sock.shutdown(__import__("socket").SHUT_RDWR)
     with pytest.raises(SmbError) as e:
         d.stat("re/a")
     assert e.value.code in ("network", "protocol")
     assert d.stat("re/a") == 1                                                                # la tentative suivante repart d'une connexion neuve
+
+
+@pytest.mark.parametrize("extra", ["server min protocol = SMB3", "smb encrypt = required", "server signing = mandatory", "server min protocol = SMB3_11\n   smb encrypt = required"])
+def test_serveurs_stricts_smb3_chiffrement_signature(smb_strict, extra):
+    """Cas réel d'un NAS récent (ZimaOS, Synology…) : SMB3 imposé, chiffrement ou signature obligatoires. Les anciens clients SMB échouaient ici (« réponse inattendue »)."""
+    srv = smb_strict(extra)
+    d = dest(srv)
+    assert [s["name"] for s in d.list_shares()] == ["autre", "sauvegardes"]                      # liste des partages (RPC) sur la liaison SMB3 / chiffrée
+    (srv["dir"] / "share1" / "Videos").mkdir()
+    os.system(f"chown -R nvrtest {srv['dir']}/share1")
+    assert "Videos" in [x["name"] for x in d.list_dirs("sauvegardes")]
+    K = oc.new_key()
+    plain = os.urandom(2 * oc.CHUNK + 5)
+    r = oc.EncryptingReader(K, io.BytesIO(plain), "vol/ev/a.mp4")
+    d.upload("vol/ev/a.mp4.enc", r)
+    assert d.stat("vol/ev/a.mp4.enc") == r.result()["enc_size"] and d.listing("vol/ev") == {"a.mp4.enc": r.result()["enc_size"]}
+    out = bytearray()
+    w = oc.DecryptingWriter(K, out.extend, "vol/ev/a.mp4")
+    d.download("vol/ev/a.mp4.enc", w)
+    w.finish()
+    assert bytes(out) == plain
+    assert d.probe()["ok"]
+    with pytest.raises(SmbError) as e:
+        dest(srv, password="mauvais").list_shares()
+    assert e.value.code == "auth" and "LogonFailure" in e.value.detail                           # le détail technique aide au diagnostic, sans secret
+    with pytest.raises(SmbError) as e:
+        dest(srv, user="inconnu").list_dirs("sauvegardes")
+    assert e.value.code == "auth"
+
+
+def test_detail_technique_sans_donnee_sensible(smb_server):
+    with pytest.raises(SmbError) as e:
+        SmbDest(smb_server["host"], "nvrtest", "Mot-De-Passe-Secret-9", port=smb_server["port"]).list_shares()
+    blob = e.value.code + e.value.detail
+    assert "Mot-De-Passe-Secret-9" not in blob and "127.0.0.1" not in blob and "nvrtest" not in blob
+    with pytest.raises(SmbError) as e:
+        dest(smb_server, share="sauvegardes").list_dirs("partage-qui-n-existe-pas")
+    assert e.value.code in ("share", "notfound") and "127.0.0.1" not in e.value.detail

@@ -55,7 +55,10 @@ class OffsiteAdminController extends Controller
             return response()->json(['ok' => false, 'message' => 'Le service nvr-core est injoignable.'], 503);
         }
         if ($code !== 200 || empty($r['ok'])) {
-            return response()->json(['ok' => false, 'code' => $r['code'] ?? 'protocol', 'message' => Offsite::CODES[$r['code'] ?? 'protocol'] ?? Offsite::CODES['protocol']]);
+            $detail = preg_replace('/[^A-Za-z0-9_ ().:x-]/', '', (string) ($r['detail'] ?? '')) ?? '';
+
+            return response()->json(['ok' => false, 'code' => $r['code'] ?? 'protocol', 'detail' => substr($detail, 0, 80),
+                'message' => (Offsite::CODES[$r['code'] ?? 'protocol'] ?? Offsite::CODES['protocol']).($detail !== '' ? ' (détail technique : '.substr($detail, 0, 80).')' : '')]);
         }
 
         return response()->json(['ok' => true, 'data' => $r['data']])->header('Cache-Control', 'private, no-store');

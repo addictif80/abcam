@@ -139,11 +139,11 @@ def test_destination_injoignable_les_fichiers_attendent_puis_partent(env):
 
 def test_identifiants_refuses_on_n_insiste_pas_puis_reprise(env, monkeypatch):
     calls = {"n": 0}
-    real = SmbDest._c
-    def counting(self):
+    real = SmbDest._do
+    def counting(self, fn):
         calls["n"] += 1
-        return real(self)
-    monkeypatch.setattr(SmbDest, "_c", counting)
+        return real(self, fn)
+    monkeypatch.setattr(SmbDest, "_do", counting)
     env.rep.configure({**env.cfg, "password": "mauvais"})
     put(env, "ev/cam1/q.jpg")
     off.enqueue("vol", "ev/cam1/q.jpg", "event")
@@ -318,7 +318,7 @@ def test_service_sync_configure_la_copie_et_les_routes(db, smb_server, tmp_path,
     code, r = s.dispatch("POST", "/offsite/shares", raw)
     assert code == 200 and r["ok"] and [x["name"] for x in r["data"]] == ["autre", "sauvegardes"]
     code, r = s.dispatch("POST", "/offsite/shares", {**raw, "password": "non"})
-    assert code == 200 and r == {"ok": False, "code": "auth"} and "non" not in json.dumps(r)
+    assert code == 200 and r["ok"] is False and r["code"] == "auth" and "LogonFailure" in r["detail"] and "non" not in json.dumps(r)
     code, r = s.dispatch("POST", "/offsite/test", {**raw, "share": "sauvegardes", "folder": "essai-service"})
     assert r["ok"] and r["data"]["ok"]
     assert s.dispatch("GET", "/offsite/status", {})[1]["configured"] is False

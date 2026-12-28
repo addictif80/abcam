@@ -18,7 +18,10 @@ class StreamAuthController extends Controller
     {
         $user = Auth::user();
         if (! $user) {
-            return response('', 401);
+            // Écran d'affichage appairé (sans compte) : flux des seules caméras choisies, secondaire sauf autorisation explicite du principal.
+            $display = \App\Support\Display::fromRequest($request);
+
+            return $display ? $this->forDisplay($request, $display) : response('', 401);
         }
         if (now()->timestamp - (int) $request->session()->get('auth.at', 0) > 43200) {
             return response('', 401);
@@ -38,6 +41,22 @@ class StreamAuthController extends Controller
         }
         if (! CameraAccess::can($user, (int) $m[1], 'view')) {
             Audit::record('stream_denied', $user->id, $user->login, 'caméra '.$m[1]);
+
+            return response('', 403);
+        }
+
+        return response('', 204);
+    }
+
+    private function forDisplay(Request $request, object $d)
+    {
+        if (! preg_match('/^cam(\d{1,6})_(main|sub)$/', (string) $request->header('X-Stream-Src'), $m)) {
+            return response('', 403);
+        }
+        $origin = (string) $request->header('Origin');
+        $allowedMain = (bool) (\App\Support\Display::config(json_decode((string) $d->config, true))['allow_main']);
+        if (($origin !== '' && ! $this->originAllowed($origin, (string) $request->header('Host'))) || ! in_array((int) $m[1], \App\Support\Display::cameraIds($d), true) || ($m[2] === 'main' && ! $allowedMain)) {
+            Audit::record('stream_denied', null, 'écran:'.mb_substr($d->name, 0, 40), 'caméra '.$m[1].' '.$m[2]);
 
             return response('', 403);
         }

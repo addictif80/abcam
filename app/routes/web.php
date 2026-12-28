@@ -17,6 +17,19 @@ Route::get('/healthz', fn () => response()->json(['ok' => true]))->withoutMiddle
 // Sous-requête d'autorisation de Nginx (auth_request) pour les flux go2rtc. Inaccessible de l'extérieur (location `internal`).
 Route::get('/internal/auth/stream', \App\Http\Controllers\StreamAuthController::class);
 
+// Écrans d'affichage (tablette / télévision) : SANS compte ni session. Appairage par code, puis cookie d'écran révocable (voir App\Support\Display).
+Route::middleware([EnsureInstalled::class])->withoutMiddleware([
+    \Illuminate\Session\Middleware\StartSession::class,
+    \Illuminate\View\Middleware\ShareErrorsFromSession::class,
+    \Illuminate\Foundation\Http\Middleware\PreventRequestForgery::class,
+])->prefix('ecran')->controller(\App\Http\Controllers\DisplayController::class)->group(function () {
+    Route::get('/', 'page')->middleware('throttle:60,1,display-page:');
+    Route::post('/code', 'code')->middleware('throttle:6,1,display-code:');
+    Route::post('/etat', 'state')->middleware('throttle:60,1,display-state:');
+    Route::get('/config', 'config')->middleware('throttle:60,1,display-config:');
+    Route::get('/alertes', 'alerts')->middleware('throttle:120,1,display-alerts:');
+});
+
 Route::middleware([EnsureInstalled::class])->group(function () {
     Route::get('/installation', [SetupController::class, 'show']);
     Route::post('/installation/jeton', [SetupController::class, 'unlock'])->middleware('throttle:5,1,setup-token:');
@@ -83,6 +96,14 @@ Route::middleware([EnsureInstalled::class])->group(function () {
             Route::post('/desactiver', 'disable')->middleware('throttle:10,1,adm-off-off:');
             Route::post('/cle', 'key')->middleware('throttle:5,1,adm-off-key:');
             Route::post('/action/{action}', 'action')->where('action', 'verify|restore-test|retry')->middleware('throttle:10,1,adm-off-action:');
+        });
+        Route::middleware('super')->prefix('admin/ecrans')->controller(\App\Http\Controllers\DisplayAdminController::class)->group(function () {
+            Route::get('/', 'page');
+            Route::get('/etat', 'state')->middleware('throttle:60,1,adm-disp-state:');
+            Route::post('/associer', 'associate')->middleware('throttle:10,1,adm-disp-pair:');         // 10 essais de code par minute et par compte
+            Route::put('/{id}', 'update')->whereNumber('id')->middleware('throttle:30,1,adm-disp-upd:');
+            Route::post('/{id}/revoquer', 'revoke')->whereNumber('id')->middleware('throttle:30,1,adm-disp-rev:');
+            Route::delete('/{id}', 'destroy')->whereNumber('id')->middleware('throttle:30,1,adm-disp-del:');
         });
         Route::middleware('super')->prefix('admin/ia')->controller(\App\Http\Controllers\AiAdminController::class)->group(function () {
             Route::get('/', 'page');

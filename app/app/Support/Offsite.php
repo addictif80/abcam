@@ -106,7 +106,8 @@ final class Offsite
         'perm' => 'Accès refusé : ce compte n\'a pas le droit d\'écrire à cet endroit.',
         'notfound' => 'Dossier introuvable.',
         'full' => 'Plus de place sur la destination.',
-        'protocol' => 'Réponse inattendue du serveur (SMB non pris en charge ?).',
+        'protocol' => 'Réponse inattendue du serveur.',
+        'exists' => 'Cet élément existe déjà.',
         'config' => 'La copie hors site n\'est pas configurée.',
     ];
 }

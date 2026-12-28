@@ -89,7 +89,7 @@
     $('off_form_title').textContent = 'Modifier la destination';
     if (!(j.alerts || []).length && c.enabled) alerts.append(el('div', { className: 'card', style: 'border-color:rgba(61,220,151,.4)' }, el('b', { style: 'color:var(--ok)', textContent: 'Tout va bien.' }), el('span', { className: 'muted', textContent: ' Les nouveaux événements sont copiés dès leur création.' })));
     const kp = el('div', { className: 'kpis' });
-    kp.append(kpi('Destination', s.destination || (c.user + '@' + c.host + '\\' + c.share), el('span', {}, badge(c.enabled ? (s.blocked ? false : (s.error ? false : true)) : null, !c.enabled ? 'désactivée' : s.blocked ? 'identifiants refusés' : s.error ? 'liaison : ' + s.error : 'connectée'))));
+    kp.append(kpi('Destination', s.destination || (c.user + '@' + c.host + '\\' + c.share), el('span', {}, badge(c.enabled ? (s.blocked ? false : (s.error ? false : true)) : null, !c.enabled ? 'désactivée' : s.blocked ? 'identifiants refusés' : s.error ? 'liaison : ' + s.error + (s.error_detail ? ' (' + s.error_detail + ')' : '') : 'connectée'))));
     kp.append(kpi('Envoyés', String(ct.done || 0), (s.bytes_session ? mo(s.bytes_session) + ' depuis le démarrage' : '')));
     kp.append(kpi('En attente', String(ct.pending || 0), s.current ? 'envoi : ' + s.current.split('/').pop() : (ct.failed ? ct.failed + ' en échec' : '')));
     const v = j.verify || {}; kp.append(kpi('Vérification', fmt(v.at), el('span', {}, badge(v.ok === undefined ? null : v.ok, v.ok === undefined ? 'jamais' : v.ok ? ((v.checked || 0) + ' présents, ' + (v.sample || 0) + ' relus') : 'échec'))));

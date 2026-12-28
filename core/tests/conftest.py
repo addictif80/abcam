@@ -136,3 +136,26 @@ def smb_server(tmp_path_factory):
         pytest.skip("smbd ne démarre pas : " + r.stderr[-200:])
     yield {"host": "127.0.0.1", "port": port, "user": "nvrtest", "password": "Test-Passw0rd", "dir": d}
     subprocess.run([str(ROOT / "tools/smb/smbd.sh"), "stop", str(d)])
+
+
+@pytest.fixture
+def smb_strict(tmp_path_factory):
+    """Fabrique de serveurs Samba « stricts » (SMB3 imposé, chiffrement SMB imposé, signature imposée) : ce sont ces réglages qui font échouer les clients SMB anciens."""
+    if not shutil.which("smbd") or os.geteuid() != 0:
+        pytest.skip("smbd / root indisponibles")
+    started = []
+
+    def make(extra: str):
+        d = tmp_path_factory.mktemp("smbs")
+        import socket
+        with socket.socket() as sk:
+            sk.bind(("127.0.0.1", 0))
+            port = sk.getsockname()[1]
+        r = subprocess.run([str(ROOT / "tools/smb/smbd.sh"), "start", str(d), str(port)], capture_output=True, text=True, env={**os.environ, "SMB_EXTRA": "   " + extra})
+        if r.returncode != 0:
+            pytest.skip("smbd ne démarre pas : " + r.stderr[-200:])
+        started.append(d)
+        return {"host": "127.0.0.1", "port": port, "user": "nvrtest", "password": "Test-Passw0rd", "dir": d}
+    yield make
+    for d in started:
+        subprocess.run([str(ROOT / "tools/smb/smbd.sh"), "stop", str(d)])

@@ -5,8 +5,7 @@ set -euo pipefail
 cmd="${1:?start|stop}"; D="$(readlink -m "${2:?dossier}")"; PORT="${3:-4455}"
 case "$cmd" in
   start)
-    pkill -f samba-dcerpcd 2>/dev/null || true; pkill -f 'rpcd_' 2>/dev/null || true; sleep 0.3      # auxiliaires d'un ancien essai : ils feraient attendre l'énumération des partages
-    mkdir -p "$D"/{share1,share2,priv,lock,state,cache,pid} /run/samba/ncalrpc /var/lib/samba/private
+    mkdir -p "$D"/{share1,share2,priv,lock,state,cache,pid,ncalrpc} /var/lib/samba/private
     id nvrtest >/dev/null 2>&1 || useradd -M -s /usr/sbin/nologin nvrtest
     cat > "$D/smb.conf" <<CONF
 [global]
@@ -21,12 +20,14 @@ case "$cmd" in
    state directory = $D/state
    cache directory = $D/cache
    pid directory = $D/pid
+   ncalrpc dir = $D/ncalrpc
    passdb backend = tdbsam:$D/priv/passdb.tdb
    map to guest = never
    disable spoolss = yes
    load printers = no
    printing = bsd
    printcap name = /dev/null
+${SMB_EXTRA:-}
 [sauvegardes]
    path = $D/share1
    read only = no

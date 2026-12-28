@@ -58,7 +58,9 @@ Les fichiers sont déchiffrés **et vérifiés** (empreinte) ; un fichier altér
 - La clé de chiffrement est **sur le NVR** (elle doit y être pour chiffrer). La copie protège contre la perte du NVR, le vol ou la compromission du **serveur de destination** ; elle ne protège
   **pas** contre un attaquant qui prendrait la main sur le NVR lui-même (il pourrait lire la clé et supprimer les copies). Compte dédié, partage à droits limités, et idéalement
   instantanés (snapshots) côté destination.
-- SMB (via la bibliothèque `pysmb`) est en SMB2 sans chiffrement de transport : la liaison doit passer par Tailscale/VPN. Le contenu est de toute façon déjà chiffré.
+- SMB passe par la bibliothèque `smbprotocol` : SMB 2.0.2 à 3.1.1, **signature** et **chiffrement SMB3** (y compris quand le serveur les impose, comme sur les NAS récents). Ne jamais exposer le port 445
+  sur Internet : passez par Tailscale/VPN. Le contenu est de toute façon déjà chiffré par NVR avant l'envoi.
+- Si une erreur « Réponse inattendue du serveur » s'affiche, elle est suivie d'un **détail technique** (nom de l'exception, code NT), sans adresse ni identifiant : communiquez-le pour le diagnostic.
 - Pas de suppression à destination : la rétention de la copie est à gérer sur le serveur (la copie se remplit tant qu'on ne purge pas).
 
 ## Ce qui a été éprouvé, et ce qu'il vous reste à tester

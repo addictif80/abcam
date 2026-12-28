@@ -16,6 +16,7 @@ import json
 import logging
 import os
 import random
+import re
 import threading
 import time
 from datetime import datetime, timedelta, timezone
@@ -114,6 +115,7 @@ class Replicator:
         self.lock = threading.Lock()
         self.err: str | None = None              # dernier code d'erreur de liaison (affiché)
         self.err_since: float | None = None      # depuis quand la liaison est en erreur
+        self.err_detail: str = ""                # détail technique de la dernière erreur (nom d'exception, code NT) : aucun secret ni adresse
         self.blocked = False                     # identifiants refusés : on attend un changement de réglage
         self.backoff = 0.0
         self.stats = {"uploaded": 0, "bytes": 0, "errors": 0, "current": None}
@@ -187,7 +189,7 @@ class Replicator:
     def _persist_status(self) -> None:
         c = self.cfg
         counts = self.counts()
-        self._state("status", {"enabled": bool(c and c.enabled), "configured": bool(c and c.ok), "destination": c.display() if c and c.ok else None, "error": self.err, "blocked": self.blocked,
+        self._state("status", {"enabled": bool(c and c.enabled), "configured": bool(c and c.ok), "destination": c.display() if c and c.ok else None, "error": self.err, "error_detail": self.err_detail if self.err else "", "blocked": self.blocked,
                                "counts": counts, "uploaded_session": self.stats["uploaded"], "bytes_session": self.stats["bytes"], "current": self.stats["current"],
                                "alerts": self.alerts(counts), "last_dump_at": self._last_dump_at(),
                                "at": datetime.fromtimestamp(self.clock(), timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")})
@@ -317,6 +319,7 @@ class Replicator:
         if self.err_since is None:
             self.err_since = self.clock()
         self.err = e.code
+        self.err_detail = re.sub(r"[^A-Za-z0-9_ ().:x-]", "", e.detail or "")[:80]
         self.stats["errors"] += 1
         if e.code == "auth":
             self.blocked = True                         # identifiants refusés : on n'insiste pas (verrouillage du compte possible)
