@@ -7,6 +7,7 @@ import os
 import re
 import shutil
 import subprocess
+import logging
 import threading
 import time
 import uuid
@@ -22,6 +23,7 @@ from .recorder import RecorderManager, parse_cfg
 from .detector import MotionManager
 from . import ai as aimod
 from . import integrity as integritymod
+from . import offsite as offsitemod
 from .light import LightError, LightService
 from . import ldapdir, media
 from .events import EventManager
@@ -33,6 +35,8 @@ from .go2rtc import InvalidCamera, build_rtsp_url
 from .storage import volume_ready
 
 MAX_BODY = 262144
+
+log = logging.getLogger("nvr.api")
 
 
 class Config:
@@ -47,6 +51,7 @@ class Config:
         self.ring_dir = os.environ.get("NVR_RING_DIR", "/run/nvr-core/ring")
         # Fournisseur d'IA : l'adresse est FIXE en production ; ces deux variables n'existent que pour les essais (serveur simulé local).
         self.integrity_key = os.environ.get("NVR_INTEGRITY_KEY", "/etc/nvr/secrets/integrity.key")      # clé du journal d'intégrité (hors base) ; absente → intégrité désactivée, jamais bloquant
+        self.dump_dir = os.environ.get("NVR_DUMP_DIR", "/var/lib/nvr/dumps")                  # exports de la base et de la configuration (déposés chaque nuit par nvr-dump)
         self.ai_base_url = os.environ.get("NVR_AI_BASE_URL", aimod.BASE_URL)
         self.ai_verify_tls = os.environ.get("NVR_AI_VERIFY_TLS", "1") != "0"
 
@@ -110,7 +115,12 @@ class Service:
         self.cams: dict[int, dict] = {}              # caméras connues par la dernière synchro (identifiants en mémoire seulement)
         self.light = LightService()
         ikey = integritymod.load_key(cfg.integrity_key) if self.db else None
-        integritymod.install(integritymod.Integrity(self.db, cfg.storage_root, ikey) if (ikey and self.db) else None)
+        self.integrity = integritymod.Integrity(self.db, cfg.storage_root, ikey) if (ikey and self.db) else None
+        integritymod.install(self.integrity)
+        self.offsite = offsitemod.Replicator(self.db, {"vol": cfg.storage_root, "dump": cfg.dump_dir}) if self.db else None
+        if self.offsite:
+            self.offsite.integrity = self.integrity
+        offsitemod.install(self.offsite)
         self.light = LightService()
         self.onvif: dict[int, tuple] = {}            # id -> (signature, client)
         self.last_manual: dict[int, float] = {}      # dernière commande manuelle par caméra (suspend les patrouilles)
@@ -188,6 +198,11 @@ class Service:
             return 400, {"error": "liste invalide"}
         cams = [c for c in cams if isinstance(c, dict) and self.ip_allowed(str(c.get("ip", "")))]
         self.cams = {int(c["id"]): c for c in cams if isinstance(c.get("id"), int) and c.get("enabled", True)}
+        if self.offsite:
+            try:
+                self.offsite.configure(body.get("offsite") if isinstance(body.get("offsite"), dict) else None)       # adresse, compte, mot de passe, clé : en mémoire seulement
+            except Exception:  # noqa: BLE001 — la copie hors site ne gêne jamais la synchronisation des caméras
+                log.exception("copie hors site : configuration")
         self.ai_raw = body.get("ai") if isinstance(body.get("ai"), dict) else None             # configuration IA (clé en mémoire seulement, comme les identifiants caméras)
         if self.motion:
             self._apply_detection()
@@ -331,6 +346,33 @@ class Service:
         except ldapdir.Unavailable as e:
             return 503, {"error": str(e)}
 
+    def offsite_api(self, method: str, action: str, body: dict):
+        """Copie hors site : navigation (identifiants fournis, rien n'est enregistré), état et actions. Erreurs = codes courts, jamais de détail de la bibliothèque."""
+        from .offsite_smb import SmbError
+        if not self.offsite:
+            return 503, {"error": "indisponible"}
+        try:
+            if method == "POST" and action in ("shares", "folders", "mkdir", "test"):
+                return 200, {"ok": True, "data": offsitemod.Replicator.browse(body, action)}
+            if method == "POST" and action == "newkey":
+                from . import offsite_crypto as _oc
+                return 200, {"key": _oc.encode_key(_oc.new_key())}
+            if method == "GET" and action == "status":
+                return 200, self.offsite.status()
+            if method == "POST" and action == "retry":
+                return 200, {"ok": True, "pending": self.offsite.retry_failed()}
+            if method == "POST" and action in ("verify", "restore-test"):
+                if not (self.offsite.cfg and self.offsite.cfg.ok):
+                    return 409, {"ok": False, "code": "config"}
+                threading.Thread(target=self.offsite.verify if action == "verify" else self.offsite.restore_test, daemon=True, name="offsite-" + action).start()
+                return 202, {"ok": True}
+        except SmbError as e:
+            return 200, {"ok": False, "code": e.code}
+        except Exception:  # noqa: BLE001
+            log.exception("copie hors site : %s", action)
+            return 200, {"ok": False, "code": "protocol"}
+        return 404, {"error": "not found"}
+
     def ai_test(self, body: dict):
         """Test de connexion du fournisseur d'IA avec les valeurs saisies (clé, modèle) : requête texte minimale, aucune image."""
         g = aimod.parse_global({**(body or {}), "enabled": True}, self.cfg.ai_base_url, self.cfg.ai_verify_tls)
@@ -387,6 +429,8 @@ class Service:
                 return self.snapshot(body)
             if method == "POST" and path == "/sync":
                 return self.sync(body)
+            if path.startswith("/offsite/"):
+                return self.offsite_api(method, path[len("/offsite/"):], body)
             if method == "POST" and path == "/ai/test":
                 return self.ai_test(body)
             if method == "GET" and path == "/ai/status":

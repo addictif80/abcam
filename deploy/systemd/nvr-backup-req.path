@@ -1,9 +1,0 @@
-[Unit]
-Description=Surveille les demandes de sauvegarde déposées par le panneau
-
-[Path]
-DirectoryNotEmpty=/var/lib/nvr/backup-req
-Unit=nvr-backup@requests.service
-
-[Install]
-WantedBy=multi-user.target

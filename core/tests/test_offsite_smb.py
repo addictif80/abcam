@@ -26,7 +26,9 @@ def test_navigation_dans_les_dossiers(smb_server):
     (share1 / ".cache").mkdir()
     (share1 / "fichier.txt").write_text("x")
     os.system(f"chown -R nvrtest {share1}")
-    assert [x["name"] for x in d.list_dirs("sauvegardes")] == ["Videos", "Zeta"]              # dossiers seulement, triés, sans les cachés
+    names = [x["name"] for x in d.list_dirs("sauvegardes")]                                     # (le serveur de test est partagé avec d'autres tests : on vérifie ce qui nous concerne)
+    assert "Videos" in names and "Zeta" in names and ".cache" not in names and "fichier.txt" not in names     # dossiers seulement, sans les cachés
+    assert names == sorted(names, key=str.lower)                                                # triés
     assert [x["name"] for x in d.list_dirs("sauvegardes", "Videos")] == ["2026"]
     with pytest.raises(SmbError) as e:
         d.list_dirs("sauvegardes", "n-existe-pas")

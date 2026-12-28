@@ -86,6 +86,8 @@ class EventController extends Controller
             DB::table('events')->where('id', $e->id)->update(['locked' => $d['locked']]);
             if ($d['locked']) {
                 DB::table('segments')->where('camera_id', $e->camera_id)->where('start_at', '<', $to)->where('end_at', '>', $from)->update(['locked' => true]);
+                \App\Support\Offsite::enqueueEvent($e);                                 // copie hors site : l'événement et sa relecture partent dès le verrouillage
+                \App\Support\Offsite::enqueueSegments($e->camera_id, $from, $to);
             } else {
                 // On ne déverrouille que les segments qu'aucun AUTRE événement verrouillé ne couvre.
                 $keep = DB::table('events')->where('camera_id', $e->camera_id)->where('locked', true)->where('id', '!=', $e->id)->get(['started_at', 'ended_at']);

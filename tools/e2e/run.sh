@@ -7,7 +7,7 @@ R="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 W="$(mktemp -d)"; export W
 FPM_BIN="$(ls /usr/sbin/php-fpm* | head -1)"
 cleanup() { for f in queue notifier; do [ -f "$W/$f.pid" ] && kill "$(cat "$W/$f.pid")" 2>/dev/null || true; done; pkill -f "$W/push" 2>/dev/null || true; pkill -f "$W/ai" 2>/dev/null || true; [ -f "$W/core.pid" ] && kill "$(cat "$W/core.pid")" 2>/dev/null || true; ip addr del 192.168.77.5/32 dev lo 2>/dev/null || true; ip addr del 192.168.77.6/32 dev lo 2>/dev/null || true; nginx -s stop -c "$W/nginx.conf" >/dev/null 2>&1 || true; [ -f "$W/fpm.pid" ] && kill "$(cat "$W/fpm.pid")" 2>/dev/null || true; kill $(jobs -p) 2>/dev/null || true; pkill -f "$W/" 2>/dev/null || true; }
-trap cleanup EXIT
+trap '[ -n "${SMB_DIR:-}" ] && "$R/tools/smb/smbd.sh" stop "$SMB_DIR" 2>/dev/null; cleanup' EXIT
 mkdir -p "$W/keys" "$W/tls" "$W/vol/rec" /run/php
 echo x > "$W/vol/.nvr-volume"
 head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > "$W/integrity.key"; export NVR_INTEGRITY_KEY="$W/integrity.key"   # journal d'intégrité actif pendant les essais
@@ -83,5 +83,9 @@ if [ "${E2E_AUTH:-0}" = "1" ]; then   # annuaire LDAP réel + SMTP réel de test
   "$R/tools/ldap/slapd.sh" start "$W/ldap" >/dev/null
   (setsid "$NVR_PY" "$R/tools/smtp/fake_smtp.py" --dir "$W/smtp" >"$W/smtp.log" 2>&1 &)
   for _ in $(seq 50); do [ -f "$W/smtp/ready" ] && break; sleep 0.2; done
+fi
+if [ "${E2E_SMB:-0}" = "1" ]; then   # vrai serveur Samba de test (tools/smb) : destination de la copie hors site
+  export SMB_PORT=$(python3 -c 'import socket;s=socket.socket();s.bind(("127.0.0.1",0));print(s.getsockname()[1])'); export SMB_DIR="$W/smb"
+  "$R/tools/smb/smbd.sh" start "$SMB_DIR" "$SMB_PORT" >/dev/null
 fi
 cd "$R/tools/e2e"; node "${E2E_SCRIPT:-live.js}"

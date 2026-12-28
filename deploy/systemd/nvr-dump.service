@@ -1,0 +1,33 @@
+[Unit]
+Description=NVR export nocturne de la base et de la configuration (avant l'envoi chiffré hors site)
+After=mariadb.service
+Wants=mariadb.service
+
+[Service]
+Type=oneshot
+User=nvr-dump
+Group=nvr-dump
+SupplementaryGroups=nvr-secrets
+Environment=NVR_DUMP_DIR=/var/lib/nvr/dumps
+Environment=NVR_ETC_DIR=/etc/nvr
+ExecStart=/opt/nvr/venv/bin/python -m nvr_core.dump
+UMask=0027
+Nice=15
+IOSchedulingClass=idle
+TimeoutStartSec=2h
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+CapabilityBoundingSet=
+# Lecture seule sur la configuration ; écriture dans le seul dossier des exports. Aucun accès réseau (la base se lit par socket Unix).
+ReadOnlyPaths=/etc/nvr
+ReadWritePaths=/var/lib/nvr/dumps
+RestrictAddressFamilies=AF_UNIX

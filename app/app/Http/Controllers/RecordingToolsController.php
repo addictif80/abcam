@@ -125,6 +125,7 @@ class RecordingToolsController extends Controller
             $q = DB::table('segments')->where('camera_id', $camera->id)->where('start_at', '<', $t)->where('end_at', '>', $f);
             if ($d['locked']) {
                 $q->update(['locked' => true]);
+                \App\Support\Offsite::enqueueSegments($camera->id, $f, $t);            // copie hors site dès le verrouillage
 
                 return;
             }

@@ -26,16 +26,16 @@ apt-get update
 apt-get install -y --no-install-recommends \
   nginx mariadb-server ffmpeg git curl ca-certificates openssl unzip rsync \
   php8.4-fpm php8.4-cli php8.4-mysql php8.4-mbstring php8.4-xml php8.4-curl php8.4-intl php8.4-zip php8.4-bcmath \
-  composer python3 python3-venv python3-pip nftables fail2ban iproute2 tzdata restic openssh-client
+  composer python3 python3-venv python3-pip nftables fail2ban iproute2 tzdata mariadb-client
 
 # --- Utilisateurs système (un par service) -------------------------------------
 log "Utilisateurs et groupes"
 for g in nvr-secrets nvr-stream; do getent group "$g" >/dev/null || groupadd --system "$g"; done
-for u in nvr-web nvr-core nvr-go2rtc nvr-backup; do
+for u in nvr-web nvr-core nvr-go2rtc nvr-dump; do
   id "$u" >/dev/null 2>&1 || useradd --system --no-create-home --shell /usr/sbin/nologin --user-group "$u"
 done
 usermod -aG nvr-secrets,nvr-core nvr-web; usermod -aG nvr-secrets,nvr-stream nvr-core; usermod -aG nvr-stream www-data
-usermod -aG nvr-secrets,nvr-stream nvr-backup      # lecture seule des enregistrements, de la configuration et des clés (sauvegarde)
+usermod -aG nvr-secrets nvr-dump                  # lecture seule de la configuration et des clés (export nocturne)
 
 install -d -m 0750 -o root -g nvr-secrets /etc/nvr /etc/nvr/secrets
 install -d -m 0750 -o root -g nvr-secrets /etc/nvr/secrets/keys
@@ -54,10 +54,8 @@ install -d -m 0755 /opt/nvr
 install -d -m 0750 -o nvr-web -g nvr-web /var/lib/nvr/pending /var/lib/nvr/setup
 install -d -m 0750 -o nvr-core -g nvr-stream /var/lib/nvr/go2rtc
 chgrp nvr-web /var/lib/nvr; chmod 0751 /var/lib/nvr
-# Sauvegarde : l'état est lisible par le panneau (jamais de secret dedans) ; le travail (export de la base) est privé ; les demandes du panneau sont déposées dans backup-req.
-install -d -m 2750 -o nvr-backup -g nvr-web /var/lib/nvr/backup
-install -d -m 0700 -o nvr-backup -g nvr-backup /var/lib/nvr/backup-work
-install -d -m 2770 -o nvr-web -g nvr-backup /var/lib/nvr/backup-req
+# Exports nocturnes (base, configuration) : déposés par nvr-dump, lus puis chiffrés et envoyés hors site par nvr-core. Droits du groupe nvr-core en lecture seule ; on n'en garde que 3.
+install -d -m 0750 -o nvr-dump -g nvr-core /var/lib/nvr/dumps
 
 # --- Code ---------------------------------------------------------------------
 log "Code ($REF)"
@@ -167,9 +165,11 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON nvr.segments TO 'nvr-core'@'localhost';
 GRANT SELECT, INSERT, UPDATE, DELETE ON nvr.events TO 'nvr-core'@'localhost';
 GRANT SELECT, UPDATE, DELETE ON nvr.exports TO 'nvr-core'@'localhost';
 GRANT SELECT, INSERT ON nvr.integrity_log TO 'nvr-core'@'localhost';
-CREATE USER IF NOT EXISTS 'nvr-backup'@'localhost' IDENTIFIED VIA unix_socket;
-REVOKE ALL PRIVILEGES, GRANT OPTION FROM 'nvr-backup'@'localhost';
-GRANT SELECT, SHOW VIEW, TRIGGER, EVENT ON nvr.* TO 'nvr-backup'@'localhost';
+CREATE USER IF NOT EXISTS 'nvr-dump'@'localhost' IDENTIFIED VIA unix_socket;
+REVOKE ALL PRIVILEGES, GRANT OPTION FROM 'nvr-dump'@'localhost';
+GRANT SELECT, SHOW VIEW, TRIGGER, EVENT, LOCK TABLES ON nvr.* TO 'nvr-dump'@'localhost';
+GRANT SELECT, INSERT, UPDATE ON nvr.offsite_files TO 'nvr-core'@'localhost';
+GRANT SELECT, INSERT, UPDATE ON nvr.offsite_state TO 'nvr-core'@'localhost';
 GRANT SELECT, INSERT, UPDATE ON nvr.ai_usage TO 'nvr-core'@'localhost';
 GRANT SELECT, INSERT, DELETE ON nvr.ai_log TO 'nvr-core'@'localhost';
 GRANT SELECT, INSERT, UPDATE ON nvr.ai_state TO 'nvr-core'@'localhost';
@@ -243,8 +243,11 @@ rm -f /var/lib/nvr/go2rtc/go2rtc.yaml   # ancien format
 for f in "$SRC"/deploy/systemd/*; do install -m 0644 "$f" /etc/systemd/system/; done
 systemctl daemon-reload
 systemctl enable --now go2rtc nvr-core nvr-queue nvr-notifier nvr-scheduler.timer nvr-apply.path >/dev/null
-# Sauvegarde hors site : minuteries actives ; sans /etc/nvr/backup.env (créé par `setup`) les services ne font rien (ConditionPathExists).
-systemctl enable --now nvr-backup.timer nvr-backup-check.timer nvr-backup-restore.timer nvr-backup-verify.timer nvr-backup-req.path >/dev/null
+# Copie hors site : export nocturne de la base et de la configuration (l'envoi chiffré est fait par nvr-core, réglé dans le panneau : Sauvegarde).
+systemctl enable --now nvr-dump.timer >/dev/null
+# Ancienne méthode (restic) : retirée. Nettoyage idempotent des unités et des dossiers d'une installation précédente.
+for u in nvr-backup.timer nvr-backup-check.timer nvr-backup-restore.timer nvr-backup-verify.timer nvr-backup-req.path; do systemctl disable --now "$u" >/dev/null 2>&1 || true; done
+rm -f /etc/systemd/system/nvr-backup*.timer /etc/systemd/system/nvr-backup*.path /etc/systemd/system/nvr-backup@.service; systemctl daemon-reload
 # Référence initiale du journal d'intégrité : inscrit les fichiers déjà présents (idempotent ; en arrière-plan, priorité minimale, pas de blocage de l'installation).
 if [ -f /etc/nvr/secrets/integrity.key ] && ! systemctl is-active --quiet nvr-integrity-baseline 2>/dev/null; then
   systemd-run --quiet --unit=nvr-integrity-baseline --uid=nvr-core --gid=nvr-core -p SupplementaryGroups="nvr-secrets nvr-stream" -p Nice=15 -p IOSchedulingClass=idle \

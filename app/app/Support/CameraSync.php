@@ -29,7 +29,7 @@ final class CameraSync
             ];
         }
         try {
-            [$code, $res] = $core->post('/sync', ['cameras' => $cams, 'ai' => Ai::forCore()]);
+            [$code, $res] = $core->post('/sync', ['cameras' => $cams, 'ai' => Ai::forCore(), 'offsite' => Offsite::forCore()]);
         } catch (CoreUnavailable $e) {
             return ['ok' => false, 'detail' => $e->getMessage()];
         }

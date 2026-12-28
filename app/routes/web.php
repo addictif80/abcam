@@ -71,10 +71,18 @@ Route::middleware([EnsureInstalled::class])->group(function () {
             Route::post('/smtp/test', 'testSmtp')->middleware('throttle:5,1,adm-smtp-test:');
             Route::post('/politique', 'savePolicy')->middleware('throttle:20,1,adm-policy:');
         });
-        Route::middleware('super')->prefix('admin/sauvegarde')->controller(\App\Http\Controllers\BackupAdminController::class)->group(function () {
+        Route::middleware('super')->prefix('admin/sauvegarde')->controller(\App\Http\Controllers\OffsiteAdminController::class)->group(function () {
             Route::get('/', 'page');
-            Route::get('/etat', 'state')->middleware('throttle:60,1,adm-bk-state:');
-            Route::post('/action', 'action')->middleware('throttle:10,1,adm-bk-action:');
+            Route::get('/etat', 'state')->middleware('throttle:60,1,adm-off-state:');
+            // Navigation et essai : identifiants fournis dans la requête, rien n'est enregistré avant « Enregistrer ». Débit limité (un compte NAS peut se verrouiller).
+            Route::post('/partages', 'shares')->middleware('throttle:10,1,adm-off-shares:');
+            Route::post('/dossiers', 'folders')->middleware('throttle:30,1,adm-off-folders:');
+            Route::post('/dossiers/creer', 'mkdir')->middleware('throttle:10,1,adm-off-mkdir:');
+            Route::post('/essai', 'test')->middleware('throttle:6,1,adm-off-test:');
+            Route::post('/enregistrer', 'save')->middleware('throttle:10,1,adm-off-save:');
+            Route::post('/desactiver', 'disable')->middleware('throttle:10,1,adm-off-off:');
+            Route::post('/cle', 'key')->middleware('throttle:5,1,adm-off-key:');
+            Route::post('/action/{action}', 'action')->where('action', 'verify|restore-test|retry')->middleware('throttle:10,1,adm-off-action:');
         });
         Route::middleware('super')->prefix('admin/ia')->controller(\App\Http\Controllers\AiAdminController::class)->group(function () {
             Route::get('/', 'page');
