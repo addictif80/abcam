@@ -119,3 +119,20 @@ def motion_stack(tmp_path, scene_files):
             p.wait(5)
         except subprocess.TimeoutExpired:
             p.kill()
+
+
+@pytest.fixture(scope="session")
+def smb_server(tmp_path_factory):
+    """Vrai serveur Samba local (tools/smb/smbd.sh) : utilisateur nvrtest / Test-Passw0rd, partages sauvegardes et autre. Ignoré sans smbd ou sans droits root."""
+    if not shutil.which("smbd") or os.geteuid() != 0:
+        pytest.skip("smbd / root indisponibles")
+    d = tmp_path_factory.mktemp("smb")
+    import socket
+    with socket.socket() as sk:
+        sk.bind(("127.0.0.1", 0))
+        port = sk.getsockname()[1]
+    r = subprocess.run([str(ROOT / "tools/smb/smbd.sh"), "start", str(d), str(port)], capture_output=True, text=True)
+    if r.returncode != 0:
+        pytest.skip("smbd ne démarre pas : " + r.stderr[-200:])
+    yield {"host": "127.0.0.1", "port": port, "user": "nvrtest", "password": "Test-Passw0rd", "dir": d}
+    subprocess.run([str(ROOT / "tools/smb/smbd.sh"), "stop", str(d)])
