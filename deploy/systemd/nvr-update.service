@@ -1,0 +1,14 @@
+[Unit]
+Description=NVR mise à jour (root, version taguée, sauvegarde, test de santé, retour arrière automatique)
+After=network-online.target mariadb.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /usr/local/lib/nvr/nvr-update run-request
+TimeoutStartSec=50min
+# Le service ne se tue jamais lui-même : les redémarrages de nvr-core, Nginx, etc. qu'il provoque ne le concernent pas.
+KillMode=process
+PrivateTmp=yes
+ProtectHome=yes
+NoNewPrivileges=yes

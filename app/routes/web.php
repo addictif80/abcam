@@ -112,6 +112,12 @@ Route::middleware([EnsureInstalled::class])->group(function () {
             Route::post('/cameras/{camera}', 'camera')->whereNumber('camera')->middleware('throttle:30,1,faces-cam:');
             Route::post('/tout-effacer', 'eraseAll')->middleware('throttle:3,1,faces-erase:');
         });
+        Route::middleware('super')->prefix('admin/mises-a-jour')->controller(\App\Http\Controllers\UpdateAdminController::class)->group(function () {
+            Route::get('/', 'page');
+            Route::get('/etat', 'state')->middleware('throttle:120,1,adm-upd-state:');
+            Route::post('/verifier', 'check')->middleware('throttle:6,1,adm-upd-check:');
+            Route::post('/appliquer', 'apply')->middleware('throttle:3,1,adm-upd-apply:');
+        });
         Route::middleware('super')->prefix('admin/ecrans')->controller(\App\Http\Controllers\DisplayAdminController::class)->group(function () {
             Route::get('/', 'page');
             Route::get('/etat', 'state')->middleware('throttle:60,1,adm-disp-state:');

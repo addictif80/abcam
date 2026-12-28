@@ -1,0 +1,10 @@
+[Unit]
+Description=Recherche quotidienne d'une version plus récente
+
+[Timer]
+OnCalendar=*-*-* 05:40:00
+RandomizedDelaySec=30min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

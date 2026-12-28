@@ -1,0 +1,539 @@
+#!/usr/bin/python3
+"""nvr-update : mise à jour du NVR depuis les versions TAGUÉES (vX.Y.Z) du dépôt. Service systemd root DÉDIÉ : le processus web n'exécute rien et n'a aucun droit root, il dépose seulement une demande.
+
+  nvr-update check              cherche une version plus récente (aucun changement sur la machine)
+  nvr-update apply vX.Y.Z       applique cette version (sauvegarde, installation, test de santé, retour arrière automatique)
+  nvr-update run-request        traite la demande déposée par le panneau (lancé par nvr-update.path)
+  nvr-update rollback           revient à la version d'avant la dernière mise à jour
+  nvr-update status             affiche l'état
+
+PRINCIPES
+  * Commandes FIXES (listes d'arguments, jamais de shell). La seule valeur qui vient de la demande est un nom de version qui doit respecter ^v[0-9]+\\.[0-9]+\\.[0-9]+$ et exister comme étiquette
+    du dépôt configuré. Une demande n'est acceptée que si elle appartient à l'utilisateur du panneau (fichier ordinaire, petit, pas un lien).
+  * Seules les versions PLUS RÉCENTES, descendantes de la version installée, sont proposées. Refus si le dépôt a des modifications locales, si l'espace manque, ou si le système est déjà en défaut.
+  * Avant tout : copie de la base (gzip, 0600, 3 conservées). Puis : checkout de l'étiquette, install.sh (paquets, composer, pip, migrations, services), test de santé.
+  * Au moindre échec : RETOUR ARRIÈRE automatique (migrations de cette mise à jour annulées, sinon base restaurée ; code précédent ; réinstallation ; nouveau test de santé).
+  * Étiquettes signées (facultatif mais recommandé) : si /etc/nvr/update_allowed_signers existe, l'étiquette doit être signée par une clé de ce fichier (ssh-keygen -Y), sinon refus.
+  * Journal : /var/log/nvr/update.log ; état lisible par le panneau : /var/lib/nvr/update/status.json (aucun secret).
+"""
+import fcntl
+import gzip
+import http.client
+import json
+import os
+import pwd
+import re
+import shutil
+import socket
+import ssl
+import subprocess
+import sys
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+
+TAG_RE = re.compile(r"^v(\d{1,4})\.(\d{1,4})\.(\d{1,4})$")
+SERVICES = ["mariadb", "nginx", "php8.4-fpm", "go2rtc", "nvr-core", "nvr-queue", "nvr-notifier"]
+MIN_FREE_BYTES = 1024 ** 3
+KEEP_BACKUPS = 3
+MIN_INTERVAL_S = 30
+MAX_REQ_BYTES = 2048
+
+
+def utc() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def semver(tag: str):
+    m = TAG_RE.fullmatch(tag or "")
+    return tuple(int(x) for x in m.groups()) if m else None
+
+
+def default_config() -> dict:
+    e = os.environ
+    return {
+        "src": e.get("NVR_UPD_SRC", "/opt/nvr/src"), "state": e.get("NVR_UPD_STATE", "/var/lib/nvr/update"), "req": e.get("NVR_UPD_REQ", "/var/lib/nvr/update-req"),
+        "log": e.get("NVR_UPD_LOG", "/var/log/nvr/update.log"), "backups": e.get("NVR_UPD_BACKUPS", "/var/backups/nvr"), "db": "nvr",
+        "web_user": "nvr-web", "allowed_signers": "/etc/nvr/update_allowed_signers", "app": "/opt/nvr/app",
+        "git_extra": ["-c", "protocol.allow=never", "-c", "protocol.https.allow=always"],        # le dépôt n'est joint qu'en HTTPS, jamais par file:, ssh: ou ext:
+        "install_timeout": 2400, "health_wait": 150,
+    }
+
+
+class UpdateError(Exception):
+    pass
+
+
+class Updater:
+    def __init__(self, cfg: dict | None = None, hooks: dict | None = None):
+        self.c = {**default_config(), **(cfg or {})}
+        self.h = hooks or {}
+        self.src = Path(self.c["src"])
+        Path(self.c["state"]).mkdir(parents=True, exist_ok=True)
+        self.status_file = Path(self.c["state"]) / "status.json"
+        self.tail: list[str] = []
+
+    # --- journal et état ---------------------------------------------------------------------------------------------------------------------------
+    def log(self, msg: str) -> None:
+        line = f"{utc()} {msg}"
+        print(line, flush=True)
+        try:
+            Path(self.c["log"]).parent.mkdir(parents=True, exist_ok=True)
+            with open(self.c["log"], "a", encoding="utf-8") as f:
+                f.write(line + "\n")
+            os.chmod(self.c["log"], 0o640)
+        except OSError:
+            pass
+        self.tail = (self.tail + [line])[-60:]                                                  # dernières lignes, lisibles par le panneau (le journal complet reste réservé à root)
+        try:
+            t = Path(self.c["state"]) / "log-tail.txt"
+            t.write_text("\n".join(self.tail) + "\n")
+            os.chmod(t, 0o640)
+            shutil.chown(t, group=self.c["web_user"])
+        except (OSError, LookupError):
+            pass
+
+    def read(self) -> dict:
+        try:
+            return json.loads(self.status_file.read_text())
+        except (OSError, ValueError):
+            return {}
+
+    def save(self, **changes) -> dict:
+        st = {**self.read(), **changes}
+        tmp = self.status_file.with_suffix(".tmp")
+        tmp.write_text(json.dumps(st, ensure_ascii=False))
+        os.chmod(tmp, 0o640)
+        try:
+            shutil.chown(tmp, group=self.c["web_user"])
+        except (LookupError, OSError, PermissionError):
+            pass
+        os.replace(tmp, self.status_file)
+        return st
+
+    def step(self, name: str, **extra) -> None:
+        run = {**(self.read().get("run") or {}), "step": name, **extra}
+        self.save(run=run)
+        self.log(f"étape : {name}")
+
+    class _Lock:
+        def __init__(self, path: Path):
+            self.path = path
+
+        def __enter__(self):
+            self.f = open(self.path, "w")
+            try:
+                fcntl.flock(self.f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError:
+                self.f.close()
+                raise UpdateError("une opération de mise à jour est déjà en cours")
+            return self
+
+        def __exit__(self, *a):
+            fcntl.flock(self.f, fcntl.LOCK_UN)
+            self.f.close()
+
+    def lock(self):
+        return Updater._Lock(Path(self.c["state"]) / "lock")
+
+    # --- commandes fixes ---------------------------------------------------------------------------------------------------------------------------
+    def sh(self, args: list[str], timeout: int = 120, check: bool = True, env_extra: dict | None = None, stdout_to=None) -> subprocess.CompletedProcess:
+        env = {"PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C.UTF-8", "HOME": "/root", "GIT_TERMINAL_PROMPT": "0", "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1", "DEBIAN_FRONTEND": "noninteractive",     # la configuration Git de root ne doit jamais influencer une mise à jour
+         **(env_extra or {})}
+        p = subprocess.run(args, capture_output=stdout_to is None, stdout=stdout_to, stderr=subprocess.STDOUT if stdout_to is not None else None, text=stdout_to is None, timeout=timeout, env=env, cwd="/")
+        if check and p.returncode != 0:
+            tail = ((p.stdout or "") + (p.stderr or ""))[-300:].strip().replace("\n", " | ")
+            raise UpdateError(f"commande en échec ({args[0]} {args[1] if len(args) > 1 else ''}) : {tail or 'code ' + str(p.returncode)}")
+        return p
+
+    def git(self, *args: str, timeout: int = 120, check: bool = True) -> str:
+        return self.sh(["git", *self.c["git_extra"], "-C", str(self.src), *args], timeout=timeout, check=check).stdout.strip()
+
+    # --- état du dépôt -----------------------------------------------------------------------------------------------------------------------------
+    def current(self) -> dict:
+        sha = self.git("rev-parse", "HEAD")
+        tag = ""
+        p = self.sh(["git", "-C", str(self.src), "describe", "--exact-match", "--tags", "HEAD"], check=False)
+        if p.returncode == 0 and TAG_RE.fullmatch(p.stdout.strip()):
+            tag = p.stdout.strip()
+        branch = self.git("symbolic-ref", "--short", "-q", "HEAD", check=False)
+        dirty = bool(self.git("status", "--porcelain", "--untracked-files=no", check=False))
+        return {"sha": sha, "tag": tag or None, "branch": branch or None, "dirty": dirty}
+
+    def tags(self) -> list[tuple[tuple, str]]:
+        out = self.git("for-each-ref", "--format=%(refname:strip=2)", "refs/tags/")
+        found = [(semver(t), t) for t in out.splitlines() if semver(t)]
+        return sorted(found)
+
+    def newer(self, cur: dict) -> list[str]:
+        """Étiquettes plus récentes que l'installation, ET descendantes du code installé (jamais un retour en arrière ni un changement d'historique)."""
+        cur_v = semver(cur["tag"]) if cur["tag"] else None
+        out = []
+        for v, t in self.tags():
+            if cur_v and v <= cur_v:
+                continue
+            ok = self.sh(["git", "-C", str(self.src), "merge-base", "--is-ancestor", cur["sha"], f"{t}^{{commit}}"], check=False).returncode == 0
+            if ok and (cur["sha"] != self.git("rev-parse", f"{t}^{{commit}}")):
+                out.append(t)
+        return out
+
+    def notes(self, cur_sha: str, tag: str) -> dict:
+        body = self.git("for-each-ref", f"refs/tags/{tag}", "--format=%(contents)", check=False)[:6000]
+        commits = self.git("log", "--format=%s", "-n", "40", f"{cur_sha}..{tag}^{{commit}}", check=False).splitlines()
+        return {"notes": body, "commits": [c[:160] for c in commits]}
+
+    # --- vérifier ----------------------------------------------------------------------------------------------------------------------------------
+    def check(self) -> dict:
+        with self.lock():
+            st = self.read()
+            if (st.get("run") or {}).get("result") is None and st.get("state") == "running":
+                raise UpdateError("une mise à jour est en cours")
+            try:
+                self.git("fetch", "--quiet", "--tags", "--prune", "origin", timeout=180)
+                fetch_error = None
+            except UpdateError as e:
+                fetch_error = str(e)[:240]
+            cur = self.current()
+            avail = None
+            try:
+                cands = self.newer(cur)
+                if cands:
+                    v = cands[-1]
+                    avail = {"version": v, **self.notes(cur["sha"], v), "signed": self.signature_state(v)}
+            except UpdateError as e:
+                fetch_error = fetch_error or str(e)[:240]
+            self.log("vérification : " + (f"version {avail['version']} disponible" if avail else "à jour") + (f" (réseau : {fetch_error})" if fetch_error else ""))
+            return self.save(checked_at=utc(), check_error=fetch_error, current=cur, available=avail, state=self.read().get("state") if self.read().get("state") in ("running",) else "idle")
+
+    def signature_state(self, tag: str):
+        """None = non exigée ; True/False = résultat de la vérification quand /etc/nvr/update_allowed_signers existe."""
+        f = Path(self.c["allowed_signers"])
+        if not f.is_file():
+            return None
+        p = self.sh(["git", "-C", str(self.src), "-c", "gpg.format=ssh", "-c", f"gpg.ssh.allowedSignersFile={f}", "verify-tag", tag], check=False)
+        return p.returncode == 0
+
+    # --- santé -------------------------------------------------------------------------------------------------------------------------------------
+    def health_once(self) -> list[str]:
+        """@return liste des défauts (vide = tout va bien)"""
+        if "health" in self.h:
+            return self.h["health"]()
+        bad = []
+        for s in SERVICES:
+            if self.sh(["systemctl", "is-active", "--quiet", s], check=False).returncode != 0:
+                bad.append(f"service {s} inactif")
+        ctx = ssl.create_default_context()
+        ctx.check_hostname, ctx.verify_mode = False, ssl.CERT_NONE                              # certificat interne auto-signé : on teste la réponse, pas l'identité
+        for path in ("/healthz", "/connexion"):                                                   # le second passe par Laravel ET la base
+            try:
+                c = http.client.HTTPSConnection("127.0.0.1", 443, context=ctx, timeout=8)
+                c.request("GET", path, headers={"Host": "localhost"})
+                code = c.getresponse().status
+                c.close()
+                if code != 200:
+                    bad.append(f"{path} répond {code}")
+            except OSError as e:
+                bad.append(f"{path} injoignable ({type(e).__name__})")
+        try:
+            s = socket.socket(socket.AF_UNIX)
+            s.settimeout(8)
+            s.connect("/run/nvr-core/core.sock")
+            s.sendall(b"GET /health HTTP/1.0\r\nHost: x\r\n\r\n")
+            data = b""
+            while chunk := s.recv(4096):
+                data += chunk
+            s.close()
+            if b'"ok": true' not in data:
+                bad.append("nvr-core ne répond pas « ok »")
+        except OSError as e:
+            bad.append(f"nvr-core injoignable ({type(e).__name__})")
+        if self.sh(["mariadb", "-N", "-e", "SELECT 1", self.c["db"]], check=False).returncode != 0:
+            bad.append("base de données injoignable")
+        return bad
+
+    def wait_healthy(self, limit: int | None = None) -> list[str]:
+        end = time.time() + (limit if limit is not None else self.c["health_wait"])
+        bad = ["pas encore testé"]
+        while time.time() < end:
+            bad = self.health_once()
+            if not bad:
+                return []
+            time.sleep(self.h.get("poll", 3))
+        return bad
+
+    # --- base de données ---------------------------------------------------------------------------------------------------------------------------
+    def migrations_count(self) -> int:
+        if "migrations_count" in self.h:
+            return self.h["migrations_count"]()
+        p = self.sh(["mariadb", "-N", "-e", "SELECT COUNT(*) FROM migrations", self.c["db"]])
+        return int(p.stdout.strip() or 0)
+
+    def dump_db(self, dest: Path) -> None:
+        if "dump" in self.h:
+            return self.h["dump"](dest)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        os.chmod(dest.parent, 0o700)
+        tmp = dest.with_suffix(".part")
+        with open(tmp, "wb") as raw:
+            os.chmod(tmp, 0o600)
+            with gzip.GzipFile(fileobj=raw, mode="wb") as gz:
+                p = subprocess.Popen(["mariadb-dump", "--single-transaction", "--routines", "--events", "--default-character-set=utf8mb4", self.c["db"]], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                while chunk := p.stdout.read(1 << 20):
+                    gz.write(chunk)
+                err = p.stderr.read().decode("utf-8", "replace")[-200:]
+                if p.wait() != 0:
+                    raise UpdateError("copie de la base impossible : " + err.strip())
+        os.replace(tmp, dest)
+
+    def restore_db(self, dump: Path) -> None:
+        """Dernier recours (migrations non annulables) : la base est recréée à partir de la copie. Les services qui écrivent sont arrêtés pendant ce temps."""
+        if "restore" in self.h:
+            return self.h["restore"](dump)
+        self.sh(["systemctl", "stop", "nvr-core", "nvr-queue", "nvr-notifier", "nvr-scheduler.timer"], check=False)
+        self.sh(["mariadb", "-e", f"DROP DATABASE `{self.c['db']}`; CREATE DATABASE `{self.c['db']}` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci"])
+        with gzip.open(dump, "rb") as f:
+            p = subprocess.run(["mariadb", self.c["db"]], stdin=f, capture_output=True, timeout=1800)
+        if p.returncode != 0:
+            raise UpdateError("restauration de la base en échec : " + p.stderr.decode("utf-8", "replace")[-200:])
+
+    def rollback_migrations(self, n: int) -> None:
+        if "rollback_migrations" in self.h:
+            return self.h["rollback_migrations"](n)
+        self.sh(["runuser", "-u", self.c["web_user"], "--", "php", f"{self.c['app']}/artisan", "migrate:rollback", "--force", "--no-interaction", f"--step={int(n)}"], timeout=900)
+
+    def prune_backups(self) -> None:
+        d = Path(self.c["backups"])
+        files = sorted(d.glob("pre-update-*.sql.gz"))
+        for old in files[:-KEEP_BACKUPS]:
+            try:
+                old.unlink()
+            except OSError:
+                pass
+
+    # --- installation ------------------------------------------------------------------------------------------------------------------------------
+    def install(self, ref: str) -> None:
+        if "install" in self.h:
+            return self.h["install"](ref)
+        return self.install_real(ref)
+
+    def install_real(self, ref: str) -> None:
+        logf = open(self.c["log"], "ab")
+        try:
+            p = self.sh(["bash", str(self.src / "install.sh")], timeout=self.c["install_timeout"], check=False, env_extra={"NVR_REF": ref, "NVR_UPDATE": "1"}, stdout_to=logf)
+        finally:
+            logf.close()
+        if p.returncode != 0:
+            raise UpdateError(f"install.sh a échoué (code {p.returncode}) : voir {self.c['log']}")
+
+    def free_ok(self) -> bool:
+        paths = [str(self.src), str(Path(self.c["backups"]).parent if Path(self.c["backups"]).parent.exists() else self.src)]
+        return all(shutil.disk_usage(p).free >= self.h.get("min_free", MIN_FREE_BYTES) for p in paths)
+
+    # --- appliquer ---------------------------------------------------------------------------------------------------------------------------------
+    def apply(self, version: str) -> dict:
+        if not TAG_RE.fullmatch(version or ""):
+            raise UpdateError("version invalide")
+        with self.lock():
+            st = self.read()
+            last = (st.get("run") or {}).get("started_at")
+            if last and time.time() - self._ts(last) < self.h.get("min_interval", MIN_INTERVAL_S):
+                raise UpdateError("une mise à jour vient de se terminer : patientez quelques secondes")
+            rid = f"{int(time.time())}"
+            run = {"id": rid, "version": version, "started_at": utc(), "step": "préparation", "result": None, "error": None}
+            self.save(state="running", run=run)
+            prev = None
+            dump = None
+            mig_before = None
+            try:
+                cur = self.current()
+                prev = cur
+                run["from"] = cur["tag"] or (cur["branch"] or cur["sha"][:10])
+                self.save(run=run)
+                if cur["dirty"]:
+                    raise UpdateError("le dépôt contient des modifications locales : mise à jour refusée (aucun changement effectué)")
+                try:
+                    self.git("fetch", "--quiet", "--tags", "--prune", "origin", timeout=180)
+                except UpdateError as e:
+                    raise UpdateError("dépôt injoignable : " + str(e)[:160])
+                if version not in self.newer(cur):
+                    raise UpdateError(f"{version} n'est pas une version plus récente, issue de la version installée : refusée")
+                if self.signature_state(version) is False:
+                    raise UpdateError(f"l'étiquette {version} n'est pas signée par une clé autorisée : refusée")
+                if not self.free_ok():
+                    raise UpdateError("espace disque insuffisant (1 Go libre exigé) : mise à jour refusée")
+                bad = self.health_once()
+                if bad:
+                    raise UpdateError("le système n'est pas en bon état avant la mise à jour (" + "; ".join(bad[:3]) + ") : rien n'a été modifié")
+            except UpdateError as e:
+                return self._finish(run, "refused", str(e), prev)
+            # --- à partir d'ici, tout échec déclenche le retour arrière ---
+            try:
+                self.step("copie de la base de données")
+                dump = Path(self.c["backups"]) / f"pre-update-{time.strftime('%Y%m%dT%H%M%S', time.gmtime())}-{(prev['tag'] or prev['sha'][:8])}-to-{version}.sql.gz"
+                self.dump_db(dump)
+                mig_before = self.migrations_count()
+                run["backup"] = dump.name
+                self.save(run=run)
+                self.step("récupération de la version " + version)
+                self.git("checkout", "--quiet", "--detach", f"refs/tags/{version}", timeout=120)
+                self.step("installation (paquets, dépendances, migrations, services)")
+                self.install(version)
+                self.step("test de santé")
+                bad = self.wait_healthy()
+                if bad:
+                    raise UpdateError("test de santé en échec : " + "; ".join(bad[:4]))
+            except (UpdateError, subprocess.TimeoutExpired, OSError) as e:
+                msg = str(e) if isinstance(e, UpdateError) else f"{type(e).__name__}"
+                self.log("ÉCHEC : " + msg)
+                return self._rollback_and_finish(run, msg, prev, dump, mig_before)
+            self.prune_backups()
+            return self._finish(run, "success", None, prev)
+
+    def _ts(self, iso: str) -> float:
+        try:
+            return datetime.strptime(iso, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc).timestamp()
+        except ValueError:
+            return 0.0
+
+    def _finish(self, run: dict, result: str, error: str | None, prev: dict | None) -> dict:
+        run = {**run, "result": result, "error": error, "finished_at": utc(), "step": None}
+        hist = ([{k: run.get(k) for k in ("id", "version", "from", "started_at", "finished_at", "result", "error", "backup")}] + (self.read().get("history") or []))[:15]
+        self.log(f"résultat : {result}" + (f" — {error}" if error else ""))
+        cur = None
+        try:
+            cur = self.current()
+        except UpdateError:
+            pass
+        st = self.save(state="idle" if result in ("success", "refused") else result, run=run, history=hist, current=cur or self.read().get("current"), prev=prev if result == "success" else self.read().get("prev"),
+                       available=None if result == "success" else self.read().get("available"))
+        return st
+
+    def _rollback_and_finish(self, run: dict, error: str, prev: dict | None, dump: Path | None, mig_before: int | None) -> dict:
+        try:
+            self.rollback(prev, dump, mig_before, run)
+            return self._finish(run, "rolled_back", error + " — retour à la version précédente effectué", prev)
+        except Exception as e:  # noqa: BLE001 — l'état doit TOUJOURS être écrit, même si le retour arrière échoue
+            self.log("ÉCHEC du retour arrière : " + str(e)[:300])
+            return self._finish(run, "failed", f"{error} — ET le retour arrière a échoué ({str(e)[:200]}) : intervention manuelle nécessaire (voir docs/MISES_A_JOUR.md)", prev)
+
+    def rollback(self, prev: dict | None, dump: Path | None, mig_before: int | None, run: dict | None = None) -> None:
+        if not prev:
+            raise UpdateError("aucune version précédente connue")
+        self.step("retour arrière : base de données")
+        if mig_before is not None:
+            n = self.migrations_count() - mig_before
+            if n > 0:
+                try:
+                    self.rollback_migrations(n)
+                except Exception as e:  # noqa: BLE001
+                    self.log("annulation des migrations impossible (" + str(e)[:160] + ") : restauration de la copie")
+                    if not dump:
+                        raise UpdateError("aucune copie de la base disponible")
+                    self.restore_db(dump)
+        self.step("retour arrière : code précédent")
+        self.git("checkout", "--quiet", "--detach", prev["sha"], timeout=120)
+        self.step("retour arrière : réinstallation")
+        self.install(prev["tag"] or prev["sha"])
+        self.step("retour arrière : test de santé")
+        bad = self.wait_healthy()
+        if bad:
+            raise UpdateError("le test de santé échoue encore après le retour arrière : " + "; ".join(bad[:3]))
+
+    def rollback_last(self) -> dict:
+        """Retour manuel à la version d'avant la dernière mise à jour réussie (commande `nvr-update rollback`)."""
+        with self.lock():
+            st = self.read()
+            prev = st.get("prev")
+            last = st.get("history") or []
+            if not prev or not last or last[0].get("result") != "success":
+                raise UpdateError("aucune mise à jour réussie à annuler")
+            run = {"id": str(int(time.time())), "version": "retour", "started_at": utc(), "from": last[0].get("version"), "result": None}
+            self.save(state="running", run=run)
+            dump = Path(self.c["backups"]) / last[0]["backup"] if last[0].get("backup") else None
+            try:
+                self.rollback(prev, dump if dump and dump.exists() else None, None, run)
+                return self._finish(run, "success", None, None)
+            except Exception as e:  # noqa: BLE001
+                return self._finish(run, "failed", str(e)[:300], None)
+
+    # --- demande déposée par le panneau ------------------------------------------------------------------------------------------------------------
+    def run_request(self) -> dict | None:
+        f = Path(self.c["req"]) / "request.json"
+        try:
+            st = os.lstat(f)
+        except FileNotFoundError:
+            return None
+        try:
+            uid = self.h["trusted_uid"] if "trusted_uid" in self.h else pwd.getpwnam(self.c["web_user"]).pw_uid
+        except KeyError:
+            uid = -1
+        import stat as _stat
+        if not _stat.S_ISREG(st.st_mode) or st.st_size > MAX_REQ_BYTES or st.st_uid != uid:
+            f.unlink(missing_ok=True)
+            self.log("demande ignorée (propriétaire, type ou taille incorrects)")
+            return None
+        try:
+            req = json.loads(f.read_text())
+        finally:
+            f.unlink(missing_ok=True)                                                           # une demande ne sert qu'une fois
+        if not isinstance(req, dict) or req.get("action") not in ("check", "apply"):
+            self.log("demande ignorée (action inconnue)")
+            return None
+        by = re.sub(r"[^A-Za-z0-9._@-]", "", str(req.get("by", "")))[:40]
+        self.log(f"demande « {req['action']} » de {by or '?'}")
+        try:
+            if req["action"] == "check":
+                return self.check()
+            return self.apply(str(req.get("version", "")))
+        except UpdateError as e:
+            self.log("demande refusée : " + str(e))
+            self.save(last_error={"at": utc(), "message": str(e)[:300]})
+            return None
+
+
+def main(argv: list[str]) -> int:
+    test = "NVR_UPD_TEST" in os.environ
+    if os.geteuid() != 0 and not test:
+        print("nvr-update doit être lancé en root", file=sys.stderr)
+        return 2
+    if not test and "NVR_UPD_COPY" not in os.environ:
+        # On s'exécute depuis une COPIE : install.sh remplace ce fichier pendant la mise à jour (un script en cours de lecture ne doit pas changer sous ses pieds).
+        import tempfile
+        fd, tmp = tempfile.mkstemp(prefix="nvr-update-", suffix=".py")
+        os.close(fd)
+        shutil.copy(os.path.realpath(__file__), tmp)
+        os.chmod(tmp, 0o700)
+        os.execve(sys.executable, [sys.executable, tmp, *argv[1:]], {**os.environ, "NVR_UPD_COPY": tmp})
+    u = Updater()
+    cmd = argv[1] if len(argv) > 1 else "status"
+    try:
+        if cmd == "check":
+            u.check()
+        elif cmd == "apply" and len(argv) > 2:
+            r = u.apply(argv[2])
+            return 0 if (r.get("run") or {}).get("result") == "success" else 1
+        elif cmd == "run-request":
+            u.run_request()
+        elif cmd == "rollback":
+            r = u.rollback_last()
+            return 0 if (r.get("run") or {}).get("result") == "success" else 1
+        elif cmd == "status":
+            print(json.dumps(u.read(), ensure_ascii=False, indent=1))
+        else:
+            print(__doc__)
+            return 2
+    except UpdateError as e:
+        print(f"nvr-update : {e}", file=sys.stderr)
+        return 1
+    finally:
+        tmp = os.environ.get("NVR_UPD_COPY")
+        if tmp:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

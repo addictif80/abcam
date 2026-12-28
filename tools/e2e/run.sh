@@ -23,6 +23,7 @@ if [ "${E2E_AI:-0}" = "1" ]; then   # fournisseur 1min.ai simulé (tools/ai) ; s
 fi
 cd "$R/app"
 if [ "${E2E_PUSH:-0}" = "1" ]; then export NVR_NOTIFY_WINDOW=${NVR_NOTIFY_WINDOW:-120} NVR_PUSH_EXTRA_HOSTS=push.test.local NVR_PUSH_VERIFY_TLS=0 no_proxy="push.test.local,${no_proxy:-}" NO_PROXY="push.test.local,${NO_PROXY:-}"; fi
+mkdir -p "$W/upd" "$W/updreq"; export NVR_UPDATE_STATE_DIR="$W/upd" NVR_UPDATE_REQ_DIR="$W/updreq"
 export NVR_LDAP_RECHECK=${NVR_LDAP_RECHECK:-120} DB_CONNECTION=sqlite DB_DATABASE="$W/db.sqlite" SESSION_DRIVER=file CACHE_STORE=file APP_ENV=local NVR_KEY_DIR="$W/keys" NVR_CORE_SOCKET="$W/core.sock"
 touch "$W/db.sqlite"; php artisan migrate --force -q
 php -r 'require "vendor/autoload.php"; $app=require "bootstrap/app.php"; $app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();

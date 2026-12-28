@@ -1,0 +1,9 @@
+[Unit]
+Description=Surveille les demandes de mise à jour déposées par le panneau
+
+[Path]
+PathExists=/var/lib/nvr/update-req/request.json
+Unit=nvr-update.service
+
+[Install]
+WantedBy=multi-user.target

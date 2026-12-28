@@ -56,6 +56,10 @@ install -d -m 0750 -o nvr-core -g nvr-stream /var/lib/nvr/go2rtc
 chgrp nvr-web /var/lib/nvr; chmod 0751 /var/lib/nvr
 # Exports nocturnes (base, configuration) : déposés par nvr-dump, lus puis chiffrés et envoyés hors site par nvr-core. Droits du groupe nvr-core en lecture seule ; on n'en garde que 3.
 install -d -m 0750 -o nvr-dump -g nvr-core /var/lib/nvr/dumps
+# Mises à jour : l'état est écrit par le service ROOT nvr-update (lisible par le panneau, jamais de secret) ; le panneau ne fait que déposer une demande dans update-req (surveillée par systemd).
+install -d -m 0750 -o root -g nvr-web /var/lib/nvr/update
+install -d -m 0700 -o nvr-web -g nvr-web /var/lib/nvr/update-req
+install -d -m 0750 -o root -g root /var/log/nvr /var/backups/nvr
 
 # --- Code ---------------------------------------------------------------------
 log "Code ($REF)"
@@ -256,11 +260,18 @@ GO2RTC_CHANGED=0
 cmp -s /var/lib/nvr/go2rtc/go2rtc.json.new /var/lib/nvr/go2rtc/go2rtc.json 2>/dev/null || GO2RTC_CHANGED=1
 mv /var/lib/nvr/go2rtc/go2rtc.json.new /var/lib/nvr/go2rtc/go2rtc.json
 rm -f /var/lib/nvr/go2rtc/go2rtc.yaml   # ancien format
+# Le script de mise à jour est installé HORS du dépôt (propriété de root, 0755) : ni le panneau ni un dépôt modifié ne peuvent le remplacer entre deux mises à jour.
+install -d -m 0755 -o root -g root /usr/local/lib/nvr
+install -m 0755 -o root -g root "$SRC/deploy/nvr-update" /usr/local/lib/nvr/nvr-update.new && mv -f /usr/local/lib/nvr/nvr-update.new /usr/local/lib/nvr/nvr-update
+ln -sfn /usr/local/lib/nvr/nvr-update /usr/local/sbin/nvr-update
 for f in "$SRC"/deploy/systemd/*; do install -m 0644 "$f" /etc/systemd/system/; done
 systemctl daemon-reload
 systemctl enable --now go2rtc nvr-core nvr-queue nvr-notifier nvr-scheduler.timer nvr-apply.path >/dev/null
 # Copie hors site : export nocturne de la base et de la configuration (l'envoi chiffré est fait par nvr-core, réglé dans le panneau : Sauvegarde).
 systemctl enable --now nvr-dump.timer >/dev/null
+# Mises à jour depuis le panneau : surveillance des demandes + recherche quotidienne d'une version plus récente (ne modifie rien).
+systemctl enable --now nvr-update.path nvr-update-check.timer >/dev/null
+systemctl start --no-block nvr-update-check.service >/dev/null 2>&1 || true
 # Ancienne méthode (restic) : retirée. Nettoyage idempotent des unités et des dossiers d'une installation précédente.
 for u in nvr-backup.timer nvr-backup-check.timer nvr-backup-restore.timer nvr-backup-verify.timer nvr-backup-req.path; do systemctl disable --now "$u" >/dev/null 2>&1 || true; done
 rm -f /etc/systemd/system/nvr-backup*.timer /etc/systemd/system/nvr-backup*.path /etc/systemd/system/nvr-backup@.service; systemctl daemon-reload

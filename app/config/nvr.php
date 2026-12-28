@@ -29,5 +29,8 @@ return [
     'timezone' => env('NVR_TIMEZONE', 'Europe/Paris'),
 
     // Socket du service nvr-core (Python).
+    // Mises à jour : l'ÉTAT est écrit par le service root nvr-update (lecture seule ici) ; le panneau ne fait que DÉPOSER une demande dans le dossier de demandes.
+    'update_state_dir' => env('NVR_UPDATE_STATE_DIR', '/var/lib/nvr/update'),
+    'update_req_dir' => env('NVR_UPDATE_REQ_DIR', '/var/lib/nvr/update-req'),
     'core_socket' => env('NVR_CORE_SOCKET', '/run/nvr-core/core.sock'),
 ];
