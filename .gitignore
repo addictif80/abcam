@@ -10,3 +10,6 @@
 .venv/
 *.key
 *.token
+
+core/build/
+core/*.egg-info/

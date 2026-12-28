@@ -61,8 +61,9 @@ def purge_all(db: Db, root: str, now: datetime, include_locked: bool = False, re
     out = {"segments": 0, "events": 0, "failed": 0, "bytes": 0, "kept_recent": 0}
     failed_ids: set[int] = set()
     while not (should_stop and should_stop()):
-        skip = ",".join(str(i) for i in failed_ids) or "0"
-        rows = db.query(f"SELECT id, path, size FROM segments WHERE end_at < ?{lock_sql} AND id NOT IN ({skip}) ORDER BY start_at LIMIT ?", (recent, batch))
+        skip = sorted(failed_ids) or [0]
+        marks = ",".join("?" * len(skip))
+        rows = db.query(f"SELECT id, path, size FROM segments WHERE end_at < ?{lock_sql} AND id NOT IN ({marks}) ORDER BY start_at LIMIT ?", (recent, *skip, batch))   # nosec B608 : seuls des « ? » sont assemblés
         if not rows:
             break
         for row in rows:
@@ -77,8 +78,9 @@ def purge_all(db: Db, root: str, now: datetime, include_locked: bool = False, re
             progress(dict(out))
     failed_ev: set[int] = set()
     while not (should_stop and should_stop()):
-        skip = ",".join(str(i) for i in failed_ev) or "0"
-        rows = db.query(f"SELECT id, image_path, thumb_path, clip_path, bbox_image_path FROM events WHERE started_at < ?{lock_sql} AND id NOT IN ({skip}) ORDER BY started_at LIMIT ?", (recent, batch))
+        skip = sorted(failed_ev) or [0]
+        marks = ",".join("?" * len(skip))
+        rows = db.query(f"SELECT id, image_path, thumb_path, clip_path, bbox_image_path FROM events WHERE started_at < ?{lock_sql} AND id NOT IN ({marks}) ORDER BY started_at LIMIT ?", (recent, *skip, batch))   # nosec B608
         if not rows:
             break
         for row in rows:

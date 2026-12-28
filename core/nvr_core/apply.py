@@ -57,6 +57,11 @@ def render_nginx_trusted(proxies: list[str]) -> str:
     return "\n".join(lines) + "\n"
 
 
+def render_f2b_ignoreip(proxies: list[str]) -> str:
+    """Adresses jamais bannies par fail2ban : derrière un proxy inverse, TOUS les visiteurs externes arrivent avec l'adresse du proxy."""
+    return "# Généré par nvr-apply — ne pas modifier à la main.\n[nvr-auth]\nignoreip = 127.0.0.1/8 ::1 " + " ".join(proxies) + "\n"
+
+
 def _atomic_write(path: Path, content: str, mode: int) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=path.parent)
@@ -66,10 +71,12 @@ def _atomic_write(path: Path, content: str, mode: int) -> None:
     os.replace(tmp, path)
 
 
-def apply(request_file: Path, nginx_conf: Path, runtime_json: Path, reload_cmd: list[str] | None = None) -> dict:
+def apply(request_file: Path, nginx_conf: Path, runtime_json: Path, reload_cmd: list[str] | None = None, f2b_ignoreip: Path | None = None) -> dict:
     data = validate(json.loads(request_file.read_text()))
     _atomic_write(nginx_conf, render_nginx_trusted(data["trusted_proxies"]), 0o644)
     _atomic_write(runtime_json, json.dumps(data, indent=2), 0o640)
+    if f2b_ignoreip is not None:
+        _atomic_write(f2b_ignoreip, render_f2b_ignoreip(data["trusted_proxies"]), 0o644)
     try:  # lisible par nvr-core et nvr-web (groupe des secrets), pas par les autres
         shutil.chown(runtime_json, group="nvr-secrets")
     except (LookupError, PermissionError, OSError):
@@ -79,13 +86,15 @@ def apply(request_file: Path, nginx_conf: Path, runtime_json: Path, reload_cmd: 
         import subprocess
         subprocess.run(["/usr/sbin/nginx", "-t"], check=True)
         subprocess.run(reload_cmd, check=True)
+        if f2b_ignoreip is not None:                       # le filtre de bannissement tient compte des nouveaux proxys ; un échec ici ne doit pas défaire le reste
+            subprocess.run(["/usr/bin/fail2ban-client", "reload", "nvr-auth"], check=False, timeout=30)
     return data
 
 
 def main() -> int:
     try:
         apply(Path("/var/lib/nvr/pending/apply.json"), Path("/etc/nginx/nvr-trusted-proxies.conf"),
-              Path("/etc/nvr/runtime.json"), ["/usr/bin/systemctl", "reload", "nginx"])
+              Path("/etc/nvr/runtime.json"), ["/usr/bin/systemctl", "reload", "nginx"], Path("/etc/fail2ban/jail.d/nvr-ignoreip.local"))
     except (InvalidRequest, json.JSONDecodeError, FileNotFoundError) as e:
         print(f"nvr-apply : demande refusée : {e}", file=sys.stderr)
         return 1

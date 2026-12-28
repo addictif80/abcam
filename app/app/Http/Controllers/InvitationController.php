@@ -20,6 +20,7 @@ class InvitationController extends Controller
     {
         $inv = Invitations::byToken($token);
         if (! Invitations::usable($inv)) {
+            \App\Support\Security::failure('invitation_invalid');              // lien deviné ou périmé : compte pour fail2ban, sans écriture en base
             return response()->view('invitation.invalid', [], 404)->header('Cache-Control', 'no-store')->header('Referrer-Policy', 'no-referrer');
         }
         $user = Auth::user();

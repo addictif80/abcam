@@ -9,6 +9,7 @@ final class Audit
 {
     public static function record(string $action, ?int $userId = null, ?string $login = null, ?string $detail = null): void
     {
+        Security::failure($action, $login);                      // échec d'authentification : signalé aussi au journal système pour fail2ban
         DB::table('audit_log')->insert([
             'created_at' => now(),
             'user_id' => $userId,

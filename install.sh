@@ -89,7 +89,9 @@ fi
 # --- Python (venv) --------------------------------------------------------------
 log "Python"
 [ -x /opt/nvr/venv/bin/python ] || python3 -m venv /opt/nvr/venv
-/opt/nvr/venv/bin/pip install --quiet --upgrade "$SRC/core"
+# Dépendances Python : versions FIGÉES et empreintes SHA-256 vérifiées (core/requirements.lock) ; aucune résolution « la plus récente » au moment de l'installation.
+/opt/nvr/venv/bin/pip install --quiet --require-hashes --no-deps -r "$SRC/core/requirements.lock"
+/opt/nvr/venv/bin/pip install --quiet --no-deps --upgrade "$SRC/core"
 chmod -R go=rX /opt/nvr/venv
 
 # --- Modèles de reconnaissance de visages (OpenCV Zoo : YuNet = MIT, SFace = Apache-2.0) : fichiers figés, vérifiés par SOMME DE CONTRÔLE avant usage ---
@@ -290,7 +292,14 @@ log "nftables / fail2ban"
 install -m 0644 "$SRC/deploy/nftables/nvr.nft" /etc/nftables.conf
 nft -c -f /etc/nftables.conf
 systemctl enable --now nftables >/dev/null; systemctl reload nftables || nft -f /etc/nftables.conf
-systemctl enable --now fail2ban >/dev/null
+install -m 0644 "$SRC/deploy/fail2ban/nvr-auth.conf" /etc/fail2ban/filter.d/nvr-auth.conf
+install -m 0644 "$SRC/deploy/fail2ban/nvr.local" /etc/fail2ban/jail.d/nvr.local
+# Proxys de confiance déjà configurés (assistant) : jamais bannis (leur adresse est celle de tous les visiteurs externes). Sinon, seulement le bouclage.
+PROXIES="$(python3 -c "import json;print(' '.join(json.load(open('/etc/nvr/runtime.json')).get('trusted_proxies',[])))" 2>/dev/null || true)"
+sed "s#@PROXIES@#$PROXIES#" "$SRC/deploy/fail2ban/ignoreip.conf.tpl" > /etc/fail2ban/jail.d/nvr-ignoreip.local
+chmod 0644 /etc/fail2ban/jail.d/nvr-ignoreip.local
+fail2ban-client -t >/dev/null 2>&1 || die "configuration fail2ban invalide"
+systemctl enable fail2ban >/dev/null; systemctl restart fail2ban
 
 # --- Jeton d'installation (seulement si l'assistant n'est pas terminé) ----------------------
 TOKEN=/var/lib/nvr/setup/setup.token

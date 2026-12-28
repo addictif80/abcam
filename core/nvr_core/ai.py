@@ -173,6 +173,9 @@ class ProviderResult:
     credit_limit: int | None = None
 
 
+USAGE_COLUMNS = ("requests", "images", "ok", "none", "failed", "skipped", "latency_ms")
+
+
 class OneMinProvider:
     """POST /api/assets (multipart « asset ») → clé de l'image ; POST /api/chat-with-ai {type: UNIFY_CHAT_WITH_AI, model, promptObject{prompt, attachments{images:[clés]}}} ;
     si le statut est PROCESSING (> ~90 s), interrogation de GET /api/results/{uuid}. En-tête d'authentification : API-KEY (et non Bearer)."""
@@ -185,7 +188,9 @@ class OneMinProvider:
         self.key, self.model = api_key, model
         u = urlsplit(base_url)
         self.scheme, self.host, self.port = u.scheme, u.hostname or "", u.port or (443 if u.scheme == "https" else 80)
-        self.verify, self.ct, self.rt, self.poll_total, self.poll_gap = verify_tls, connect_timeout, read_timeout, poll_total, poll_gap
+        # La vérification du certificat ne peut être désactivée (essais) QUE vers cette machine : jamais vers un fournisseur réel, même si une variable d'environnement le demandait.
+        self.verify = verify_tls or self.host not in ("127.0.0.1", "localhost", "::1")
+        self.ct, self.rt, self.poll_total, self.poll_gap = connect_timeout, read_timeout, poll_total, poll_gap
 
     # --- HTTP minimal, délais stricts, aucun écho du corps d'erreur ----------------------------------------------------------------------------------
     def _request(self, method: str, path: str, body: bytes | None, content_type: str | None) -> dict:
@@ -370,8 +375,9 @@ class AiManager:
                     self.db.execute("INSERT INTO ai_usage (day, camera_id) VALUES (?, ?)", (day, cam))
                 except Exception:  # noqa: BLE001 — course avec un autre thread : la ligne existe
                     pass
-            sets = ", ".join(f"{k} = {k} + ?" for k in inc)
-            self.db.execute(f"UPDATE ai_usage SET {sets} WHERE day = ? AND camera_id = ?", (*inc.values(), day, cam))
+            cols = [k for k in inc if k in USAGE_COLUMNS]                                 # liste blanche : jamais un nom de colonne venu d'ailleurs
+            sets = ", ".join(f"{k} = {k} + ?" for k in cols)
+            self.db.execute(f"UPDATE ai_usage SET {sets} WHERE day = ? AND camera_id = ?", (*[inc[k] for k in cols], day, cam))   # nosec B608
 
     def used_today(self) -> int:
         r = self.db.one("SELECT COALESCE(SUM(requests), 0) AS n FROM ai_usage WHERE day = ?", (self._day(),))

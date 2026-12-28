@@ -65,6 +65,7 @@ def render_config(streams: dict[str, str], unix_socket: str, candidates: list[st
         "webrtc": {
             "listen": f":{int(webrtc_port)}",
             "candidates": [f"{c}:{int(webrtc_port)}" for c in candidates],
+            "ice_servers": [],          # sans cela go2rtc contacte un serveur STUN public (Google) : ici tout reste sur le réseau local / Tailscale, candidats annoncés explicitement
         },
         "streams": clean,
         "log": {"level": "info", "format": "text"},

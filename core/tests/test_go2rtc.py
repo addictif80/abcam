@@ -64,3 +64,10 @@ def test_ip_documentation_refusee():
 def test_api_tcp_desactivee():
     cfg = yaml.loads(render_config({}, "/run/nvr/g.sock", []))
     assert cfg["api"]["listen"] == ""
+
+
+def test_aucun_serveur_stun_public_par_defaut():
+    """go2rtc contacte sinon un serveur STUN public (Google) : tout doit rester sur le réseau local / Tailscale."""
+    import json
+    cfg = json.loads(render_config({"cam1_main": "rtsp://u:p@192.168.1.21/stream1"}, "/run/nvr/g.sock", ["192.168.1.5"]))
+    assert cfg["webrtc"]["ice_servers"] == [] and cfg["webrtc"]["candidates"] == ["192.168.1.5:8555"]

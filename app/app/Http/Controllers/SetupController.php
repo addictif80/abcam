@@ -20,6 +20,8 @@ class SetupController extends Controller
     {
         $request->validate(['token' => ['required', 'string', 'max:200']]);
         if (! Setup::checkToken((string) $request->input('token'))) {
+            \App\Support\Security::failure('setup_token_failed');
+
             return back()->withErrors(['token' => 'Jeton invalide.']);
         }
         $request->session()->regenerate();

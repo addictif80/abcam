@@ -33,6 +33,16 @@ AmbientCapabilities=
 ReadOnlyPaths=/var/lib/nvr/go2rtc
 InaccessiblePaths=/mnt/nvr /etc/nvr/secrets
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+# go2rtc ne parle qu'aux caméras, à la machine et aux clients du réseau local / Tailscale : aucun accès à Internet, même si son code était détourné.
+IPAddressDeny=any
+IPAddressAllow=localhost 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 100.64.0.0/10 169.254.0.0/16 fc00::/7 fe80::/10
+RestrictRealtime=yes
+ProtectKernelLogs=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+ProcSubset=pid
+PrivateDevices=yes
 SystemCallFilter=@system-service
 
 [Install]

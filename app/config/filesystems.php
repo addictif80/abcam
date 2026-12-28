@@ -33,7 +33,7 @@ return [
         'local' => [
             'driver' => 'local',
             'root' => storage_path('app/private'),
-            'serve' => true,
+            'serve' => false,                    // la route /storage/{path} (fichiers par URL signée) n'est pas utilisée : surface d'attaque supprimée
             'throw' => false,
             'report' => false,
         ],

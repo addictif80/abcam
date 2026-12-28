@@ -1,0 +1,14 @@
+# Prison fail2ban du NVR. L'adresse bannie est l'adresse réelle du visiteur ; derrière Nginx Proxy Manager le pare-feu de cette machine ne voit que l'adresse du proxy :
+# elle est donc EXEMPTÉE (ignoreip, rempli par l'installation et par l'assistant) et la protection repose alors sur la limitation de débit par adresse réelle (Nginx + panneau)
+# et sur le verrouillage par compte. Les accès directs (réseau local, Tailscale) sont bannis normalement.
+[nvr-auth]
+enabled  = true
+backend  = systemd
+filter   = nvr-auth
+maxretry = 8
+findtime = 10m
+bantime  = 1h
+bantime.increment = true
+bantime.maxtime = 1w
+banaction = nftables[type=allports]
+# IGNOREIP : géré (voir deploy/fail2ban/ignoreip.conf.tpl)
