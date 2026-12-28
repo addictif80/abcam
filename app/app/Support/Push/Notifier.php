@@ -34,6 +34,9 @@ final class Notifier
     /** Attente maximale de l'analyse par IA (secondes) : au-delà, l'événement est notifié tel quel (« mouvement »). L'IA ne retarde jamais une alerte de plus que cela. */
     public const AI_WAIT = 12;
 
+    /** Durée maximale pendant laquelle l'alerte attend la reconnaissance de visages (nom de la personne) : jamais plus, une panne ne retarde pas l'alerte. */
+    public const FACES_WAIT = 9;
+
     private const LABELS = ['motion' => 'Mouvement détecté', 'person' => 'Personne détectée', 'vehicle' => 'Véhicule détecté', 'animal' => 'Animal détecté', 'package' => 'Colis détecté'];
 
     private function now(): CarbonImmutable
@@ -218,6 +221,12 @@ final class Notifier
             $pending = $st ? (int) $st->suppressed : 0;                      // détections comptées dans la fenêtre précédente, pas encore résumées : on ne les perd jamais
             DB::table('notification_state')->updateOrInsert(['user_id' => $u->id, 'camera_id' => $cam->id], ['window_until' => $this->now()->addSeconds(self::window())->format('Y-m-d H:i:s'), 'suppressed' => 0, 'last_event_id' => $event->id]);
             $body = self::LABELS[$type].' · '.$started->setTimezone((string) config('nvr.timezone'))->format('H:i').($pending > 0 ? ' (+'.$pending.' avant)' : '');
+            if (in_array($event->faces_status ?? null, ['done'], true)) {
+                $line = \App\Support\Faces::line(\App\Support\Faces::forEvent($event), (bool) ($prefs['hide_names'] ?? false));
+                if ($line !== null) {
+                    $body .= "\n".$line;                                                      // noms des personnes que VOUS avez nommées + numéro de passage du jour
+                }
+            }
             if (! empty($event->description) && ($event->ai_status ?? null) === 'done') {
                 $body .= "\n".$event->description;                                          // description de l'IA : texte brut, jamais interprété
             }
@@ -272,7 +281,8 @@ final class Notifier
             }
             $age = $this->now()->diffInSeconds(CarbonImmutable::parse($e->started_at, 'UTC'), true);
             $cam = $cams[$e->camera_id] ??= Camera::find($e->camera_id);
-            $wait = ($wantImage && ! $e->image_path && $age < self::IMAGE_WAIT)                                   // l'image est capturée dans la seconde qui suit la détection
+            $wait = (($e->faces_status ?? null) === 'pending' && $age < self::FACES_WAIT)                          // reconnaissance de visages en cours : le nom accompagne l'alerte
+                || ($wantImage && ! $e->image_path && $age < self::IMAGE_WAIT)                                   // l'image est capturée dans la seconde qui suit la détection
                 || (($e->ai_status ?? null) === 'pending' && $cam && $age < $this->aiWait($cam));                // l'IA analyse : on lui laisse le temps prévu pour cette caméra, jamais plus
             if ($wait) {
                 $blocked = true;

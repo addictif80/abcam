@@ -33,7 +33,9 @@ foreach ([["Entrée","192.168.77.5"],["Jardin","192.168.77.6"]] as [$n,$ip]) { $
 if [ "${E2E_SEED:-0}" = "1" ]; then php "$R/tools/e2e/seed_stats.php"; fi
 
 # Fausse caméra + go2rtc (flux 1 et 2 pointent vers la fausse caméra)
-python3 "$R/tools/make_scene.py" "$W/scene_main.mp4" "$W/scene_sub.mp4"
+if [ -n "${E2E_FACE_IMAGE:-}" ]; then   # scène avec UN visage (image fournie par l'essai, jamais dans le dépôt) ; un carré blanc qui va et vient en bas pendant 4 s sur 12 = mouvement (donc un événement par boucle) sans toucher au visage
+  for k in main:1280:720 sub:640:360; do IFS=: read -r kn kw kh <<< "$k"; ffmpeg -hide_banner -loglevel error -y -loop 1 -framerate 10 -t 12 -i "$E2E_FACE_IMAGE" -filter_complex "[0:v]scale=-2:$kh,pad=$kw:$kh:(ow-iw)/2:0:black[bg];color=c=white:s=$((kh/6))x$((kh/6)):r=10[b];[bg][b]overlay=x='(W-w)*abs(sin(t))':y=H-h-4:shortest=1:enable='lt(t,4)',format=yuv420p" -c:v libx264 -preset ultrafast -g 10 "$W/scene_$kn.mp4"; done
+else python3 "$R/tools/make_scene.py" "$W/scene_main.mp4" "$W/scene_sub.mp4"; fi
 "$R/tools/fake_camera.py" --go2rtc "$NVR_GO2RTC_BIN" --host 0.0.0.0 --port 554 --workdir "$W/cam" --scene-main "$W/scene_main.mp4" --scene-sub "$W/scene_sub.mp4" >/dev/null 2>&1 &
 python3 "$R/tools/e2e/fake_onvif.py" 0.0.0.0 2020 "$W/onvif_state.json" >/dev/null 2>&1 &
 "$NVR_PY" - <<PY > "$W/g.json"
@@ -67,7 +69,7 @@ EOC
 "$FPM_BIN" -R -y "$W/fpm.conf"
 openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=localhost -keyout "$W/tls/k" -out "$W/tls/c" 2>/dev/null
 echo "set_real_ip_from 127.0.0.1;" > "$W/proxies.conf"; cp /etc/nginx/fastcgi_params "$W/"
-sed -e "s#/etc/nvr/tls/internal.crt#$W/tls/c#; s#/etc/nvr/tls/internal.key#$W/tls/k#; s#/etc/nginx/nvr-trusted-proxies.conf#$W/proxies.conf#g; s#rate=10r/m#rate=10r/s#; s#/mnt/nvr/rec/#$W/vol/rec/#; s#/mnt/nvr/ev/#$W/vol/ev/#; s#/opt/nvr/app/public#$R/app/public#; s#unix:/run/nvr/go2rtc.sock#unix:$W/g.sock#; s#include fastcgi_params;#include $W/fastcgi_params;#; /listen \[::\]/d; /http2 on/d" "$R/deploy/nginx/nvr.conf" > "$W/site.conf"
+sed -e "s#/etc/nvr/tls/internal.crt#$W/tls/c#; s#/etc/nvr/tls/internal.key#$W/tls/k#; s#/etc/nginx/nvr-trusted-proxies.conf#$W/proxies.conf#g; s#rate=10r/m#rate=10r/s#; s#/mnt/nvr/rec/#$W/vol/rec/#; s#/mnt/nvr/ev/#$W/vol/ev/#; s#/mnt/nvr/faces/#$W/vol/faces/#; s#/opt/nvr/app/public#$R/app/public#; s#unix:/run/nvr/go2rtc.sock#unix:$W/g.sock#; s#include fastcgi_params;#include $W/fastcgi_params;#; /listen \[::\]/d; /http2 on/d" "$R/deploy/nginx/nvr.conf" > "$W/site.conf"
 cat > "$W/nginx.conf" <<EOC
 user root; pid $W/n.pid; error_log $W/err.log; events{}
 http { include /etc/nginx/mime.types; access_log off; client_body_temp_path $W/t1; proxy_temp_path $W/t2; fastcgi_temp_path $W/t3; uwsgi_temp_path $W/t4; scgi_temp_path $W/t5; include $W/site.conf; }

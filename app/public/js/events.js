@@ -33,7 +33,9 @@
     const cap = document.createElement('div'); cap.className = 'cap';
     const b = document.createElement('b'); b.textContent = (TYPES[e.type] || ['', e.type])[0] + ' ' + e.camera;
     const t = document.createElement('span'); t.textContent = dt.format(new Date(e.start));
-    cap.append(b, t); el.append(img, cap);
+    cap.append(b, t);
+    if ((e.people && e.people.length) || e.unknown_faces) { const w = document.createElement('span'); w.textContent = '👤 ' + [...(e.people || []), ...(e.unknown_faces ? [e.unknown_faces === 1 ? 'visage inconnu' : e.unknown_faces + ' visages inconnus'] : [])].join(', '); w.style.cssText = 'display:block;font-size:.8rem'; cap.append(w); }   // personnes reconnues (nommées seulement)
+    el.append(img, cap);
     if (e.has_thumb && e.bbox && window.NvrBox) window.NvrBox.wrap(img, e.bbox);                       // cadre rouge autour du mouvement
     if (e.locked) { const l = document.createElement('span'); l.className = 'lk'; l.textContent = '🔒'; el.append(l); }
     el.addEventListener('click', () => openDetail(e.id));
@@ -62,7 +64,7 @@
     const box = $('evbox');
     if (e.bbox) { const [x, y, w, h] = e.bbox; const r = $('evrect'); r.setAttribute('x', x); r.setAttribute('y', y); r.setAttribute('width', w); r.setAttribute('height', h); box.removeAttribute('hidden'); } else box.setAttribute('hidden', ''); // SVG : pas de propriété « hidden », seulement l'attribut
     const dur = e.end ? Math.max(1, Math.round((Date.parse(e.end) - Date.parse(e.start)) / 1000)) + ' s' : 'en cours';
-    $('evtitle').textContent = (TYPES[e.type] || ['', e.type])[1] + ' · ' + e.camera + ' · ' + dt.format(new Date(e.start)) + ' · ' + dur + (e.confidence ? ' · confiance ' + e.confidence + ' %' : '');
+    $('evtitle').textContent = (TYPES[e.type] || ['', e.type])[1] + ' · ' + e.camera + ' · ' + dt.format(new Date(e.start)) + ' · ' + dur + (e.confidence ? ' · confiance ' + e.confidence + ' %' : '') + ((e.people && e.people.length) ? ' · ' + e.people.join(', ') : '');
     // Analyse par IA : étiquettes reconnues et description (texte brut, via textContent : jamais interprétée). Mention « IA » seulement si l'IA a vraiment répondu.
     const aiBox = $('evai');
     if (aiBox) {

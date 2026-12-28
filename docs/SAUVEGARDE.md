@@ -53,6 +53,9 @@ Sur une machine avec le dépôt NVR installé (venv Python) et **votre clé** :
 Les fichiers sont déchiffrés **et vérifiés** (empreinte) ; un fichier altéré est signalé et jamais écrit en partie. Résultat : `restauration/vol/…` (événements, segments verrouillés),
 `restauration/dump/nvr-….sql` (base : `mariadb nvr < nvr-….sql`) et `restauration/dump/cfg-….tar` (configuration, clés : à remettre dans `/etc/nvr`).
 
+## Reconnaissance de visages
+La base exportée chaque nuit contient les empreintes de visages (données biométriques, voir VISAGES.md). Elle part **chiffrée** comme le reste. Effacer une personne dans NVR ne supprime pas les copies déjà envoyées : supprimez-les à destination si nécessaire.
+
 ## Limites à connaître
 
 - La clé de chiffrement est **sur le NVR** (elle doit y être pour chiffrer). La copie protège contre la perte du NVR, le vol ou la compromission du **serveur de destination** ; elle ne protège

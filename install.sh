@@ -88,6 +88,19 @@ log "Python"
 /opt/nvr/venv/bin/pip install --quiet --upgrade "$SRC/core"
 chmod -R go=rX /opt/nvr/venv
 
+# --- Modèles de reconnaissance de visages (OpenCV Zoo : YuNet = MIT, SFace = Apache-2.0) : fichiers figés, vérifiés par SOMME DE CONTRÔLE avant usage ---
+# La fonction reste désactivée tant qu'elle n'est pas activée dans le panneau ; sans ces fichiers elle est simplement indisponible (rien d'autre n'est affecté).
+log "Modèles de visages"
+install -d -m 0755 /opt/nvr/models
+fetch_model() {   # nom somme-sha256 url
+  local f="/opt/nvr/models/$1"
+  if [ -f "$f" ] && [ "$(sha256sum "$f" | cut -d' ' -f1)" = "$2" ]; then return 0; fi
+  if curl -fsSL --retry 3 --max-time 300 -o "$f.part" "$3" && [ "$(sha256sum "$f.part" | cut -d' ' -f1)" = "$2" ]; then mv "$f.part" "$f"; chmod 0644 "$f"
+  else rm -f "$f.part"; warn "modèle $1 non installé (réseau ou somme de contrôle différente) : la reconnaissance de visages restera indisponible."; return 1; fi
+}
+fetch_model face_detection_yunet_2023mar.onnx 8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4 "https://media.githubusercontent.com/media/opencv/opencv_zoo/main/models/face_detection_yunet/face_detection_yunet_2023mar.onnx" || true
+fetch_model face_recognition_sface_2021dec.onnx 0ba9fbfa01b5270c96627c4ef784da859931e02f04419c829e83484087c34e79 "https://media.githubusercontent.com/media/opencv/opencv_zoo/main/models/face_recognition_sface/face_recognition_sface_2021dec.onnx" || true
+
 # --- Base de données (socket Unix, authentification par utilisateur système) -----
 log "MariaDB"
 cat > /etc/mysql/mariadb.conf.d/99-nvr.cnf <<'CNF'
@@ -170,6 +183,9 @@ REVOKE ALL PRIVILEGES, GRANT OPTION FROM 'nvr-dump'@'localhost';
 GRANT SELECT, SHOW VIEW, TRIGGER, EVENT, LOCK TABLES ON nvr.* TO 'nvr-dump'@'localhost';
 GRANT SELECT, INSERT, UPDATE ON nvr.offsite_files TO 'nvr-core'@'localhost';
 GRANT SELECT, INSERT, UPDATE ON nvr.offsite_state TO 'nvr-core'@'localhost';
+GRANT SELECT, INSERT, UPDATE, DELETE ON nvr.persons TO 'nvr-core'@'localhost';
+GRANT SELECT, INSERT, UPDATE, DELETE ON nvr.face_samples TO 'nvr-core'@'localhost';
+GRANT SELECT, INSERT, UPDATE, DELETE ON nvr.face_sightings TO 'nvr-core'@'localhost';
 GRANT SELECT, INSERT, UPDATE ON nvr.ai_usage TO 'nvr-core'@'localhost';
 GRANT SELECT, INSERT, DELETE ON nvr.ai_log TO 'nvr-core'@'localhost';
 GRANT SELECT, INSERT, UPDATE ON nvr.ai_state TO 'nvr-core'@'localhost';
@@ -214,9 +230,9 @@ if [ "$REQUIRE_MOUNT" = 0 ]; then
   install -d -m 0755 "$STORAGE"
 fi
 if [ "$REQUIRE_MOUNT" = 0 ] || mountpoint -q "$STORAGE"; then
-  install -d -m 0750 -o nvr-core -g nvr-core "$STORAGE/rec" "$STORAGE/ev"   # enregistrements ET images/clips d'événements
+  install -d -m 0750 -o nvr-core -g nvr-core "$STORAGE/rec" "$STORAGE/ev" "$STORAGE/faces"   # enregistrements, images/clips d'événements, vignettes de visages
   [ -f "$STORAGE/.nvr-volume" ] || { date -u +%FT%TZ > "$STORAGE/.nvr-volume"; chmod 0644 "$STORAGE/.nvr-volume"; }
-  chgrp nvr-stream "$STORAGE/rec" "$STORAGE/ev"; chmod 0750 "$STORAGE/rec" "$STORAGE/ev"   # Nginx (groupe nvr-stream) peut les servir
+  chgrp nvr-stream "$STORAGE/rec" "$STORAGE/ev" "$STORAGE/faces"; chmod 0750 "$STORAGE/rec" "$STORAGE/ev" "$STORAGE/faces"   # Nginx (groupe nvr-stream) peut les servir
 else
   warn "$STORAGE n'est PAS un point de montage : aucun témoin créé, l'enregistrement restera désactivé."
 fi
@@ -224,7 +240,7 @@ fi
 # --- Services -------------------------------------------------------------------------
 log "Services systemd"
 [ ! -f /etc/nvr/runtime.json ] || chgrp nvr-secrets /etc/nvr/runtime.json   # lisible par nvr-core (sous-réseaux autorisés)
-printf 'NVR_STORAGE_ROOT=%s\nNVR_REQUIRE_MOUNT=%s\nNVR_DB=mysql:socket=/run/mysqld/mysqld.sock,user=nvr-core,db=nvr\nNVR_RTSP_PORT=8554\n' "$STORAGE" "$REQUIRE_MOUNT" > /etc/nvr/core.env; chown root:nvr-core /etc/nvr/core.env; chmod 0640 /etc/nvr/core.env
+printf 'NVR_STORAGE_ROOT=%s\nNVR_REQUIRE_MOUNT=%s\nNVR_DB=mysql:socket=/run/mysqld/mysqld.sock,user=nvr-core,db=nvr\nNVR_RTSP_PORT=8554\nNVR_FACE_MODELS=/opt/nvr/models\n' "$STORAGE" "$REQUIRE_MOUNT" > /etc/nvr/core.env; chown root:nvr-core /etc/nvr/core.env; chmod 0640 /etc/nvr/core.env
 # Config go2rtc régénérée à chaque installation : aucun secret dedans (les flux caméras sont créés à chaud par nvr-core via le
 # socket Unix) et passée EN LIGNE à go2rtc par un lanceur, pour qu'il ne puisse jamais écrire d'identifiants dans un fichier.
 install -d -m 0755 /usr/local/lib/nvr

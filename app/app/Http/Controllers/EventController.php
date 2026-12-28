@@ -40,7 +40,10 @@ class EventController extends Controller
         $rows = $q->get();
         $more = $rows->count() > 60;
 
-        return response()->json(['events' => $rows->take(60)->map(fn ($r) => $this->present($r))->values(), 'more' => $more])->header('Cache-Control', 'private, no-store');
+        $page = $rows->take(60);
+        $people = \App\Support\Faces::peopleFor($page->pluck('id')->all());
+
+        return response()->json(['events' => $page->map(fn ($r) => $this->present($r, $people[$r->id] ?? null))->values(), 'more' => $more])->header('Cache-Control', 'private, no-store');
     }
 
     public function show(Request $request, int $event): JsonResponse
@@ -59,7 +62,7 @@ class EventController extends Controller
             return $q->value('e.id');
         };
 
-        return response()->json($this->present($e) + ['prev_id' => $nav('prev'), 'next_id' => $nav('next'), 'can_lock' => $this->canLock($request->user(), $e->camera_id)]);
+        return response()->json($this->present($e, \App\Support\Faces::peopleFor([$e->id])[$e->id] ?? null) + ['prev_id' => $nav('prev'), 'next_id' => $nav('next'), 'can_lock' => $this->canLock($request->user(), $e->camera_id)]);
     }
 
     /** Fichier d'un événement : droit « voir » vérifié ici, puis Nginx sert le fichier (hors webroot). */
@@ -159,7 +162,8 @@ class EventController extends Controller
         return $user->isAdmin() || CameraAccess::can($user, $cameraId, 'export');
     }
 
-    private function present(object $r): array
+    /** @param array{names:list<string>,unknown:int}|null $people personnes NOMMÉES vues sur l'événement (jamais d'empreinte ni de vignette ici) */
+    private function present(object $r, ?array $people = null): array
     {
         $iso = fn ($v) => $v ? CarbonImmutable::parse($v, 'UTC')->utc()->format('Y-m-d\TH:i:s.v\Z') : null;
 
@@ -167,6 +171,7 @@ class EventController extends Controller
             'id' => $r->id, 'camera_id' => $r->camera_id, 'camera' => $r->camera_name, 'type' => $r->type, 'confidence' => $r->confidence, 'source' => $r->source,
             'start' => $iso($r->started_at), 'end' => $iso($r->ended_at), 'has_image' => (bool) $r->image_path, 'has_thumb' => (bool) $r->thumb_path, 'has_clip' => (bool) $r->clip_path, 'has_boxed' => (bool) ($r->bbox_image_path ?? null),
             'locked' => (bool) $r->locked, 'bbox' => $r->bbox ? json_decode($r->bbox, true) : null,
+            'people' => $people['names'] ?? [], 'unknown_faces' => $people['unknown'] ?? 0,
             'description' => $r->description, 'labels' => $r->labels ? json_decode($r->labels, true) : null, 'ai' => $r->ai_status, 'ai_model' => $r->ai_model,
         ];
     }

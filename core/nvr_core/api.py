@@ -23,6 +23,7 @@ from .recorder import RecorderManager, parse_cfg
 from .detector import MotionManager
 from . import ai as aimod
 from . import integrity as integritymod
+from . import faces as facesmod
 from . import retention
 from . import offsite as offsitemod
 from .light import LightError, LightService
@@ -119,6 +120,13 @@ class Service:
         self.integrity = integritymod.Integrity(self.db, cfg.storage_root, ikey) if (ikey and self.db) else None
         integritymod.install(self.integrity)
         self.purge_job: dict = {"state": "idle"}
+        self.cam_regions: dict[int, tuple[list, list]] = {}           # caméra -> (zones, masques) de détection : aussi appliqués avant toute analyse de visages
+        engine = None
+        try:
+            engine = facesmod.CvEngine(os.environ.get("NVR_FACE_MODELS", "/opt/nvr/models"))
+        except Exception as e:  # noqa: BLE001 — OpenCV ou modèles absents : la fonction reste simplement éteinte
+            log.info("reconnaissance de visages indisponible (%s)", type(e).__name__)
+        self.faces = facesmod.Faces(self.db, cfg.storage_root, engine, grab=self._grab_frame, regions=lambda cid: self.cam_regions.get(cid, ([], [])), tz=os.environ.get("NVR_TZ", "Europe/Paris")) if self.db else None
         self.offsite = offsitemod.Replicator(self.db, {"vol": cfg.storage_root, "dump": cfg.dump_dir}) if self.db else None
         if self.offsite:
             self.offsite.integrity = self.integrity
@@ -134,6 +142,8 @@ class Service:
         self.ai = aimod.AiManager(self.db, self._grab_frame, ffmpeg=shutil.which("ffmpeg") or "ffmpeg") if self.db else None
         if self.ai:
             self.events.ai = self.ai
+        if self.faces and self.events:
+            self.events.faces = self.faces
         self.exporter = media.Exporter(self.db, cfg.storage_root, cfg.require_mount) if self.db else None
         self.eventrec = None
         self._modes: dict[int, str] = {}
@@ -205,6 +215,9 @@ class Service:
                 self.offsite.configure(body.get("offsite") if isinstance(body.get("offsite"), dict) else None)       # adresse, compte, mot de passe, clé : en mémoire seulement
             except Exception:  # noqa: BLE001 — la copie hors site ne gêne jamais la synchronisation des caméras
                 log.exception("copie hors site : configuration")
+        if self.faces:
+            fb = body.get("faces") if isinstance(body.get("faces"), dict) else {}
+            self.faces.configure(bool(fb.get("enabled")), {cid for cid, c in self.cams.items() if isinstance(c.get("faces"), dict) and c["faces"].get("enabled")}, int(fb.get("unnamed_days") or 7))
         self.ai_raw = body.get("ai") if isinstance(body.get("ai"), dict) else None             # configuration IA (clé en mémoire seulement, comme les identifiants caméras)
         if self.motion:
             self._apply_detection()
@@ -318,6 +331,7 @@ class Service:
         ring = {cid for cid, g in cfgs.items() if g.enabled and self.rec.effective_mode(cid) != "continuous"}
         self.ring.apply(ring)
         self.motion.apply(cfgs)
+        self.cam_regions = {cid: (list(g.zones), list(g.masks)) for cid, g in cfgs.items()}
         if self.ai:
             g = aimod.parse_global(getattr(self, "ai_raw", None), self.cfg.ai_base_url, self.cfg.ai_verify_tls)
             self.ai.configure(g, {cid: aimod.parse_cam((self.cams[cid].get("ai") if g.enabled else None), cfgs[cid].zones, cfgs[cid].masks) for cid in cfgs})
@@ -347,6 +361,26 @@ class Service:
             return 401, {"error": "refused"}
         except ldapdir.Unavailable as e:
             return 503, {"error": str(e)}
+
+    def faces_api(self, method: str, action: str, body: dict):
+        """Reconnaissance de visages : actions des administrateurs (fusion, scission, suppression). Les noms, eux, sont écrits par le panneau (simple renommage en base)."""
+        if not self.faces:
+            return 503, {"error": "indisponible"}
+        try:
+            if method == "GET" and action == "status":
+                return 200, self.faces.status()
+            if method == "POST" and action == "merge":
+                return 200, {"ok": self.faces.merge(int(body.get("from")), int(body.get("into")))}
+            if method == "POST" and action == "split":
+                new = self.faces.split(int(body.get("sample_id")))
+                return 200, {"ok": new is not None, "person_id": new}
+            if method == "POST" and action == "delete":
+                return 200, {"ok": self.faces.delete_person(int(body.get("person_id")))}
+            if method == "POST" and action == "delete-all":
+                return 200, {"ok": True, "deleted": self.faces.delete_all()}
+        except (TypeError, ValueError):
+            return 400, {"error": "paramètres invalides"}
+        return 404, {"error": "not found"}
 
     def purge_all_start(self, body: dict):
         """Purge totale des enregistrements locaux, en tâche de fond (une seule à la fois). Demandée par le panneau après confirmation d'un super-administrateur."""
@@ -452,6 +486,8 @@ class Service:
                 return self.snapshot(body)
             if method == "POST" and path == "/sync":
                 return self.sync(body)
+            if path.startswith("/faces/"):
+                return self.faces_api(method, path[len("/faces/"):], body)
             if method == "POST" and path == "/purge/all":
                 return self.purge_all_start(body)
             if method == "GET" and path == "/purge/status":

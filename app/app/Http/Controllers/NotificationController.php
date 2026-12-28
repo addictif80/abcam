@@ -30,7 +30,7 @@ class NotificationController extends Controller
     public function save(Request $request): JsonResponse
     {
         $d = $request->validate([
-            'enabled' => ['required', 'boolean'], 'with_image' => ['required', 'boolean'],
+            'enabled' => ['required', 'boolean'], 'with_image' => ['required', 'boolean'], 'hide_names' => ['nullable', 'boolean'],
             'quiet_start' => ['nullable', 'regex:/^([01]\d|2[0-3]):[0-5]\d$/'], 'quiet_end' => ['nullable', 'regex:/^([01]\d|2[0-3]):[0-5]\d$/'],
             'rules' => ['present', 'array', 'max:200'], 'rules.*' => ['array', 'max:10'], 'rules.*.*' => ['in:'.implode(',', array_keys(Prefs::TYPES))],
         ]);
@@ -44,7 +44,7 @@ class NotificationController extends Controller
                 $rules[(int) $cam] = array_values(array_unique($types));
             }
         }
-        DB::table('notification_prefs')->updateOrInsert(['user_id' => $request->user()->id], ['enabled' => $d['enabled'], 'with_image' => $d['with_image'],
+        DB::table('notification_prefs')->updateOrInsert(['user_id' => $request->user()->id], ['enabled' => $d['enabled'], 'with_image' => $d['with_image'], 'hide_names' => (bool) ($d['hide_names'] ?? false),
             'quiet_start' => $d['quiet_start'] ?? null, 'quiet_end' => $d['quiet_end'] ?? null, 'rules' => json_encode($rules), 'updated_at' => now()]);
         Audit::record('notification_prefs', $request->user()->id, $request->user()->login, $d['with_image'] ? 'avec image' : 'sans image');
 

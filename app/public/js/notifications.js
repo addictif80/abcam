@@ -66,7 +66,7 @@
     if (!cameras.length) { const p = document.createElement('p'); p.className = 'muted'; p.textContent = 'Aucune caméra autorisée pour votre compte.'; $('n_rules').replaceChildren(p); }
   }
   function paintPrefs() {
-    $('n_on').checked = prefs.enabled; $('n_img').checked = prefs.with_image; $('n_qs').value = prefs.quiet_start || ''; $('n_qe').value = prefs.quiet_end || '';
+    $('n_on').checked = prefs.enabled; $('n_img').checked = prefs.with_image; $('n_hide').checked = !!prefs.hide_names; $('n_qs').value = prefs.quiet_start || ''; $('n_qe').value = prefs.quiet_end || '';
     $('n_pause').textContent = prefs.paused_until && prefs.paused_until > new Date().toISOString().slice(0, 19).replace('T', ' ') ? 'En pause jusqu\'à ' + fmt.format(new Date(prefs.paused_until.replace(' ', 'T') + 'Z')) : '';
   }
   $('n_qclear').addEventListener('click', () => { $('n_qs').value = ''; $('n_qe').value = ''; });
@@ -76,10 +76,10 @@
   }));
   $('n_save').addEventListener('click', async () => {
     const rules = {}; document.querySelectorAll('#n_rules tr[data-cam]').forEach((tr) => { rules[tr.dataset.cam] = [...tr.querySelectorAll('input:checked')].map((i) => i.dataset.type); });
-    const body = { enabled: $('n_on').checked, with_image: $('n_img').checked, quiet_start: $('n_qs').value || null, quiet_end: $('n_qe').value || null, rules };
+    const body = { enabled: $('n_on').checked, with_image: $('n_img').checked, hide_names: $('n_hide').checked, quiet_start: $('n_qs').value || null, quiet_end: $('n_qe').value || null, rules };
     const r = await post('/notifications/reglages', body); const j = await r.json().catch(() => ({}));
     $('n_smsg').textContent = r.ok ? 'Préférences enregistrées.' : (j.message || 'Refusé.');
-    if (r.ok) Object.assign(prefs, { enabled: body.enabled, with_image: body.with_image, quiet_start: body.quiet_start, quiet_end: body.quiet_end, rules });
+    if (r.ok) Object.assign(prefs, { enabled: body.enabled, with_image: body.with_image, hide_names: body.hide_names, quiet_start: body.quiet_start, quiet_end: body.quiet_end, rules });
   });
 
   paintDevices(); paintRules(); paintPrefs();

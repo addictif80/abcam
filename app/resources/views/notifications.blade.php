@@ -35,6 +35,8 @@
     </div>
     <label style="display:flex;gap:.5rem;align-items:center;font-weight:400;margin-top:.6rem"><input id="n_img" type="checkbox" style="width:auto"> Joindre l'image de l'événement à la notification</label>
     <p class="muted" style="margin:.2rem 0">Désactivé par défaut : l'image transite par le service de notification de votre téléphone (Google, Apple, Mozilla). Le lien de l'image expire en 5 minutes.</p>
+    <label style="display:flex;gap:.5rem;align-items:center;font-weight:400;margin-top:.6rem"><input id="n_hide" type="checkbox" style="width:auto"> Masquer les noms des personnes reconnues (affiche « Une personne connue »)</label>
+    <p class="muted" style="margin:.2rem 0">Utile si l'écran de verrouillage de votre téléphone peut être lu par d'autres. Ne concerne que la reconnaissance de visages, si elle est activée.</p>
     <h2 style="margin-top:.8rem">Quoi, sur quelle caméra</h2>
     <div id="n_rules" style="overflow-x:auto"></div>
     <div class="row" style="gap:.3rem;margin-top:.6rem;align-items:center"><button id="n_save" class="sm" type="button">Enregistrer</button><span id="n_smsg" class="muted" aria-live="polite"></span></div>

@@ -11,7 +11,7 @@ final class Prefs
 {
     public const TYPES = ['motion' => 'Mouvement', 'person' => 'Personne', 'vehicle' => 'Véhicule', 'animal' => 'Animal', 'package' => 'Colis'];
 
-    /** @return array{enabled:bool,quiet_start:?string,quiet_end:?string,paused_until:?string,with_image:bool,rules:array<int,list<string>>} */
+    /** @return array{enabled:bool,quiet_start:?string,quiet_end:?string,paused_until:?string,with_image:bool,hide_names:bool,rules:array<int,list<string>>} */
     public static function for(User|int $u): array
     {
         $id = $u instanceof User ? $u->id : $u;
@@ -19,7 +19,7 @@ final class Prefs
         $rules = $r && $r->rules ? (json_decode($r->rules, true) ?: []) : [];
 
         return ['enabled' => $r ? (bool) $r->enabled : true, 'quiet_start' => $r->quiet_start ?? null, 'quiet_end' => $r->quiet_end ?? null, 'paused_until' => $r->paused_until ?? null,
-            'with_image' => $r ? (bool) $r->with_image : false, 'rules' => $rules];
+            'with_image' => $r ? (bool) $r->with_image : false, 'hide_names' => $r ? (bool) ($r->hide_names ?? false) : false, 'rules' => $rules];
     }
 
     /** Les types notifiés pour une caméra (absent = tous). @return list<string> */

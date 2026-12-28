@@ -97,6 +97,21 @@ Route::middleware([EnsureInstalled::class])->group(function () {
             Route::post('/cle', 'key')->middleware('throttle:5,1,adm-off-key:');
             Route::post('/action/{action}', 'action')->where('action', 'verify|restore-test|retry')->middleware('throttle:10,1,adm-off-action:');
         });
+        // Personnes (reconnaissance de visages LOCALE) : consultation, noms, fusion, suppression = administrateurs ; réglages et « tout effacer » = super-administrateur, connexion récente.
+        Route::middleware('role:admin')->prefix('personnes')->controller(\App\Http\Controllers\FacesAdminController::class)->group(function () {
+            Route::get('/', 'page');
+            Route::get('/liste', 'list')->middleware('throttle:120,1,faces-list:');
+            Route::get('/{id}/vignette/{sample}', 'thumb')->whereNumber(['id', 'sample'])->middleware('throttle:600,1,faces-thumb:');
+            Route::put('/{id}', 'rename')->whereNumber('id')->middleware('throttle:60,1,faces-name:');
+            Route::post('/{id}/fusionner', 'merge')->whereNumber('id')->middleware('throttle:30,1,faces-merge:');
+            Route::post('/echantillons/{sample}/separer', 'split')->whereNumber('sample')->middleware('throttle:30,1,faces-split:');
+            Route::delete('/{id}', 'destroy')->whereNumber('id')->middleware('throttle:30,1,faces-del:');
+        });
+        Route::middleware('super')->prefix('personnes')->controller(\App\Http\Controllers\FacesAdminController::class)->group(function () {
+            Route::post('/reglages', 'settings')->middleware('throttle:10,1,faces-set:');
+            Route::post('/cameras/{camera}', 'camera')->whereNumber('camera')->middleware('throttle:30,1,faces-cam:');
+            Route::post('/tout-effacer', 'eraseAll')->middleware('throttle:3,1,faces-erase:');
+        });
         Route::middleware('super')->prefix('admin/ecrans')->controller(\App\Http\Controllers\DisplayAdminController::class)->group(function () {
             Route::get('/', 'page');
             Route::get('/etat', 'state')->middleware('throttle:60,1,adm-disp-state:');

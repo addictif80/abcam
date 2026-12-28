@@ -45,6 +45,7 @@ class EventManager:
         self.on_event = None                      # rappel(event_id, camera_id) : notifications (phase 4), mise en évidence
         self.locator = None                       # callable(camera_id, jpeg) -> bbox | None : localise le mouvement DANS l'image d'événement (MotionManager)
         self.ai = None                            # AiManager : analyse par IA APRÈS coup, jamais bloquante (voir ai.py)
+        self.faces = None                         # Faces : reconnaissance de visages LOCALE, après coup, jamais bloquante (voir faces.py)
         self.recorder = None                      # EventRecorder : enregistrement « sur événement » (copie du tampon sur le disque)
         self.mode_of = None                       # callable(camera_id) -> 'continuous' | 'event' | 'off' (mode effectif, planning compris)
         self.last_error: str | None = None        # dernier problème d'image/clip (visible dans /rec/status)
@@ -56,8 +57,9 @@ class EventManager:
     # --- cycle de vie d'un événement ------------------------------------------------------------------------------------
     def start(self, cam: int, at: float, area: float, bbox: list | None) -> int:
         cfg, pre, post = self.cfgs.get(cam, (DetectCfg(), 5, 15))
-        eid = self.db.execute("INSERT INTO events (camera_id, started_at, type, confidence, source, bbox, locked) VALUES (?,?,?,?,?,?,0)",
-                              (cam, to_db(datetime.fromtimestamp(at, timezone.utc)), "motion", confidence(area, cfg), "motion", json.dumps(bbox) if bbox else None))
+        faces_on = bool(self.faces and self.faces.active_for(cam))                    # la notification attend (brièvement) les noms : l'état « pending » existe dès la création
+        eid = self.db.execute("INSERT INTO events (camera_id, started_at, type, confidence, source, bbox, locked, faces_status) VALUES (?,?,?,?,?,?,0,?)",
+                              (cam, to_db(datetime.fromtimestamp(at, timezone.utc)), "motion", confidence(area, cfg), "motion", json.dumps(bbox) if bbox else None, "pending" if faces_on else None))
         self.open[cam] = eid
         self.open_since[cam] = at
         if self.recorder:
@@ -68,6 +70,11 @@ class EventManager:
                 self.ai.submit(eid, cam, at)
             except Exception:  # noqa: BLE001 — l'IA ne doit jamais empêcher un événement d'exister
                 log.exception("soumission IA")
+        if faces_on:
+            try:
+                self.faces.submit(eid, cam, at)
+            except Exception:  # noqa: BLE001 — la reconnaissance ne doit jamais empêcher un événement d'exister
+                log.exception("soumission visages")
         if self.on_event:
             try:
                 self.on_event(eid, cam)
