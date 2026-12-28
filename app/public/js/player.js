@@ -26,7 +26,7 @@
     _state(s, d) { this.mode = s; this.onState(s, d); }
 
     _cleanup() {
-      clearTimeout(this._retry); clearTimeout(this._rtcTimer); clearInterval(this._watch);
+      clearTimeout(this._retry); clearTimeout(this._rtcTimer); clearInterval(this._watch); clearInterval(this._frameTimer);
       if (this.ws) { this.ws.onopen = this.ws.onmessage = this.ws.onclose = this.ws.onerror = null; try { this.ws.close(); } catch (e) { /* déjà fermé */ } this.ws = null; }
       if (this.pc) { this.pc.ontrack = this.pc.onicecandidate = this.pc.onconnectionstatechange = null; try { this.pc.close(); } catch (e) { /* idem */ } this.pc = null; }
       this.ms = null; this.sb = null; this.queue = [];
@@ -55,18 +55,42 @@
       let connected = false, answered = false;
       // Repli en MSE. On ne mémorise « WebRTC impossible » (5 min) que si la signalisation a abouti mais que le média n'a pas pu s'établir :
       // c'est le signe d'un réseau qui n'atteint pas le port média. Un simple retard de démarrage ou une erreur de signalisation n'interdit rien.
-      const failRtc = (why, blame) => {
+      const failRtc = (why, blame, minutes) => {
         if (this.stopped) return;
         if (connected) { this._scheduleRetry(why); return; }
-        if (blame) sessionStorage.setItem(RTC_FAIL_KEY, String(Date.now() + 5 * 60 * 1000));
+        if (blame) sessionStorage.setItem(RTC_FAIL_KEY, String(Date.now() + (minutes || 5) * 60 * 1000));
         this._cleanup(); this._startMse(why);
+      };
+      // « Connecté » ne veut pas dire « image » : sur certains réseaux / téléphones le média s'établit mais aucune image n'est décodée (codec refusé par le navigateur, flux vide) →
+      // écran NOIR. On contrôle donc les images réellement décodées ; sans image après 6 s, repli automatique en MSE (et WebRTC mis de côté 60 min sur cet appareil).
+      const watchFrames = () => {
+        let tries = 0;
+        clearInterval(this._frameTimer);
+        this._frameTimer = setInterval(async () => {
+          if (this.stopped || this.pc !== pc) { clearInterval(this._frameTimer); return; }
+          tries++;
+          let frames = 0, codec = '';
+          try {
+            (await pc.getStats()).forEach((r) => {
+              if (r.type === 'inbound-rtp' && (r.kind === 'video' || r.mediaType === 'video')) frames = Math.max(frames, r.framesDecoded || 0);
+              if (r.type === 'codec' && /video/i.test(r.mimeType || '')) codec = r.mimeType + (r.sdpFmtpLine ? ' ' + r.sdpFmtpLine : '');
+            });
+          } catch (e) { /* statistiques indisponibles : on se fie à la taille de l'image */ }
+          this.video.dataset.rtcCodec = codec;
+          if (frames > 0 || this.video.videoWidth > 0) { clearInterval(this._frameTimer); this.video.dataset.rtc = 'ok'; return; }
+          if (tries >= 6) {
+            clearInterval(this._frameTimer); this.video.dataset.rtc = 'noframes';
+            connected = false;
+            failRtc('WebRTC connecté mais aucune image décodée' + (codec ? ' (' + codec.slice(0, 60) + ')' : '') + ' : repli en MSE', true, 60);
+          }
+        }, 1000);
       };
       this._rtcTimer = setTimeout(() => failRtc('pas de réponse du serveur en ' + SIGNAL_TIMEOUT_MS / 1000 + ' s', false), SIGNAL_TIMEOUT_MS);
       pc.addTransceiver('video', { direction: 'recvonly' });
       pc.ontrack = (e) => { this.video.srcObject = e.streams[0]; this.video.play().catch(() => {}); };
       pc.onicecandidate = (e) => { if (e.candidate && ws.readyState === 1) ws.send(JSON.stringify({ type: 'webrtc/candidate', value: e.candidate.candidate })); };
       pc.onconnectionstatechange = () => {
-        if (pc.connectionState === 'connected') { connected = true; clearTimeout(this._rtcTimer); this.attempt = 0; this._state('webrtc'); this._watchFrozen(); }
+        if (pc.connectionState === 'connected') { connected = true; clearTimeout(this._rtcTimer); this.attempt = 0; this._state('webrtc'); this._watchFrozen(); watchFrames(); }
         else if (pc.connectionState === 'failed') failRtc('média injoignable (port 8555 inaccessible depuis ce réseau)', true);
         else if (pc.connectionState === 'closed' || (pc.connectionState === 'disconnected' && connected)) failRtc('connexion perdue', false);
       };
@@ -96,6 +120,9 @@
       if (!MS) { this._scheduleRetry('MSE indisponible'); return; }
       const ms = new MS(); const v = this.video;
       this.ms = ms; this.queue = [];
+      // IMPORTANT : si WebRTC s'était connecté, la vidéo garde son flux (srcObject), qui l'emporte sur `src` : le MSE ne s'ouvrirait jamais → écran noir. On détache d'abord.
+      if (v.srcObject) v.srcObject = null;
+      v.removeAttribute('src');
       if (window.ManagedMediaSource && ms instanceof window.ManagedMediaSource) { v.disableRemotePlayback = true; v.srcObject = ms; } else { v.src = URL.createObjectURL(ms); }
       const ws = new WebSocket(wsUrl(this.src)); ws.binaryType = 'arraybuffer'; this.ws = ws;
       let opened = false, gotData = false;

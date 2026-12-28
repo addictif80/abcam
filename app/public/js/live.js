@@ -15,6 +15,14 @@
   let page = 0, editing = false, selected = null, players = [], fullPlayer = null;
 
   const STATES = { connecting: ['Connexion…', 'warn'], webrtc: ['Direct', 'ok'], mse: ['Direct (MSE)', 'ok'], offline: ['Hors ligne', 'bad'] };
+  // Diagnostic de lecture : lisible sur téléphone (les infobulles n'y existent pas). Montre, par case, le mode (WebRTC / MSE), la raison d'un repli et le codec négocié.
+  function diagText() {
+    const rows = players.map((p) => {
+      const v = p.video; const w = v.videoWidth ? v.videoWidth + '×' + v.videoHeight : 'aucune image';
+      return p.src + ' : ' + (p.mode || '?') + ' · ' + w + (v.dataset.rtcCodec ? ' · ' + v.dataset.rtcCodec : '') + (p._why ? '\n    raison : ' + p._why : '');
+    });
+    return 'WebRTC ' + (window.NvrPlayer.rtcAllowed() ? 'autorisé' : 'mis de côté sur cet appareil (repli en MSE)') + ' · ' + (navigator.userAgent.match(/(Chrome|Firefox|Safari|Edg)\/[\d.]+/g) || []).slice(-1).join('') + '\n' + (rows.join('\n') || 'aucune case');
+  }
   const badge = (el, s, detail) => { const [t, c] = STATES[s] || STATES.connecting; el.textContent = t; el.className = 'badge ' + c; el.title = detail ? 'Raison : ' + detail : ''; };
   const api = async (method, url, body) => {
     const r = await fetch(url, { method, headers: { 'X-CSRF-TOKEN': csrf, 'Accept': 'application/json', 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined, credentials: 'same-origin' });
@@ -280,6 +288,7 @@
     render();
   }
   $('fullclose').addEventListener('click', closeFull);
+  if ($('diag')) $('diag').addEventListener('click', () => { const b = $('diagbox'); b.hidden = !b.hidden; if (!b.hidden) { b.textContent = diagText(); b.dataset.t = setInterval(() => { if (b.hidden) clearInterval(b.dataset.t); else b.textContent = diagText(); }, 2000); } });
   // Battement d'usage (statistiques de visionnage) : une fois par minute, les caméras réellement affichées, onglet visible seulement.
   const ping = () => {
     if (document.hidden) return;

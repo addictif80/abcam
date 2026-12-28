@@ -10,9 +10,11 @@
         <select id="size" aria-label="Cases par page">@foreach([1,4,6,9,16] as $n)<option value="{{ $n }}">{{ $n }} case{{ $n>1?'s':'' }}</option>@endforeach</select>
         <select id="layouts" aria-label="Disposition"><option value="">Disposition par défaut</option></select>
         <button id="edit" class="sec sm" type="button">Réorganiser</button>
+        <button id="diag" class="sec sm" type="button" title="Mode de lecture de chaque caméra (WebRTC ou MSE) et raison du repli">Diagnostic</button>
         <button id="save" class="sec sm" type="button">Enregistrer</button>
         <button id="del" class="sec sm" type="button" hidden>Supprimer</button>
     </div>
+    <pre id="diagbox" class="card" hidden style="white-space:pre-wrap;font-size:.78rem;margin:.5rem 0"></pre>
     <div id="grid" class="grid" role="list"></div>
     <div class="pager"><button id="prev" class="sec sm" type="button">‹</button><span id="page" class="muted"></span><button id="next" class="sec sm" type="button">›</button></div>
     <div id="full" class="full" hidden>
