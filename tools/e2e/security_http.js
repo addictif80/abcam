@@ -55,6 +55,19 @@ const ws = (path, cookie, extra = {}) => raw(path, { headers: { Connection: 'Upg
     ok(!r.upgraded || p === '/_s/ws?src=cam1_sub&src=cam2_sub' || p === '/_s/ws?src=cam1_sub/../cam2_sub' && false, 'paramètre piégé sans effet : ' + p + ' → ' + r.status + (r.upgraded ? ' (101)' : ''));
   }
   const rtc = await raw('/_s/webrtc?src=cam2_sub', { method: 'POST', headers: { Cookie: cookie, 'Content-Type': 'application/json', 'X-Stream-Src': 'cam1_sub', Host: '127.0.0.1' }, body: '{}' }); ok(rtc.status === 403, 'WebRTC : caméra 2 refusée même avec un en-tête forgé (' + rtc.status + ')');
+  // Lecture HTTP sans WebSocket (/_s/mp4) : mêmes contrôles que les autres routes de flux. On n'attend pas le corps (flux continu) : seul le statut compte.
+  const mp4 = (path, headers = {}, method = 'GET') => raw(path, { method, headers: { Cookie: cookie, Host: '127.0.0.1', ...headers } });
+  const m1 = await mp4('/_s/mp4?src=cam1_sub'); ok(m1.status === 200 && /video\/mp4/.test(String(m1.headers['content-type'])), 'MP4 HTTP : la caméra autorisée est servie (' + m1.status + ' ' + (m1.headers && m1.headers['content-type']) + ')');
+  const m2 = await mp4('/_s/mp4?src=cam2_sub'); ok(m2.status === 403, 'MP4 HTTP : caméra 2 REFUSÉE (' + m2.status + ')');
+  const m3 = await mp4('/_s/mp4?src=cam2_sub', { 'X-Stream-Src': 'cam1_sub', 'X-Stream-Uri': '/_s/mp4?src=cam1_sub' }); ok(m3.status === 403, 'MP4 HTTP : en-têtes forgés ignorés (' + m3.status + ')');
+  for (const p of ['/_s/mp4?src=cam1_sub&src=cam2_sub&x=1', '/_s/mp4?x=1&src=cam2_sub', '/_s/mp4?src=cam1_sub%00cam2_sub', '/_s/mp4?src=CAM1_sub', '/_s/mp4?src=rtsp://x/y', '/_s/mp4', '/_s/mp4?h265=1&src=cam2_sub']) {
+    const r = await mp4(p);
+    // Deux « src » : seul le PREMIER compte, pour l'autorisation comme pour go2rtc (la même variable sert aux deux). Ici cam1_sub, autorisée : on la sert, jamais cam2.
+    ok(r.status === 403 || r.status === 404 || (p.startsWith('/_s/mp4?src=cam1_sub&src=cam2_sub') && r.status === 200), 'MP4 HTTP : requête piégée sans effet : ' + p + ' → ' + r.status);
+  }
+  const m4 = await mp4('/_s/mp4?src=cam1_sub', {}, 'POST'); ok(m4.status === 405, 'MP4 HTTP : seule la méthode GET est acceptée (' + m4.status + ')');
+  const m5 = await raw('/_s/mp4?src=cam1_sub', { headers: { Host: '127.0.0.1' } }); ok(m5.status === 401, 'MP4 HTTP : sans connexion → 401 (' + m5.status + ')');
+  const m6 = await mp4('/_s/mp4?src=cam1_sub&h265=1', { Origin: 'https://evil.example' }); ok(m6.status === 403, 'MP4 HTTP : origine étrangère refusée (' + m6.status + ')');
   const noauth = await ws('/_s/ws?src=cam1_sub', ''); ok(!noauth.upgraded && noauth.status === 401, 'sans connexion : flux refusé (' + noauth.status + ')');
   // ===== CSRF : la protection du framework accepte une requête du MÊME site (en-tête Sec-Fetch-Site: same-origin posé par le navigateur) et refuse tout le reste =====
   const xsrf = decodeURIComponent((cookies.find((c) => c.name === 'XSRF-TOKEN') || {}).value || '');

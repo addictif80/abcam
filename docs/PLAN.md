@@ -22,7 +22,7 @@
 - **TLS public géré par Nginx Proxy Manager (NPM)**, pas par la VM : pas de certbot/Let's Encrypt dans abcam. La VM sert en **HTTPS sur 443 avec un certificat
   auto-signé interne** (NPM → `https://<VM>:443`, vérification amont désactivée côté NPM) ; **80 redirige vers 443** pour l'accès direct LAN/Tailscale.
   Conséquences : Nginx de la VM n'accepte `X-Forwarded-For/Proto` que de l'IP de NPM (`set_real_ip_from`, réglé dans l'assistant) ; limites de débit,
-  fail2ban et journal d'audit utilisent l'IP réelle ; **WebSocket obligatoire dans NPM** (option « Websockets Support », sinon MSE/WebRTC ne se négocient pas) ;
+  fail2ban et journal d'audit utilisent l'IP réelle ; **WebSocket recommandée dans NPM** (option « Websockets Support » : chemin le plus rapide) ; sans WebSocket (réseau du visiteur ou proxy qui les bloque), le lecteur bascule seul sur WebRTC signalé par HTTP ou sur un flux HTTP continu, voir docs/RESEAUX_RESTREINTS.md ;
   HSTS/CSP posés par la VM (NPM ne doit pas les écraser). Le « domaine » saisi dans l'assistant ne sert qu'aux liens, cookies, VAPID et e-mails.
 - **LDAP sans vérification de certificat : confirmé**. Garde-fou conservé : réglage `ldap_tls_verify=off` accepté **uniquement si l'hôte est une IP privée
   ou Tailscale (RFC 1918, 100.64.0.0/10, fd7a:115c:a1e0::/48)** ; refus sinon. Empreinte épinglée disponible en option.

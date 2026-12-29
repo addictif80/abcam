@@ -9,6 +9,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 (async () => {
   const browser = await chromium.launch({ channel: 'chromium', args: ['--ignore-certificate-errors', '--autoplay-policy=no-user-gesture-required'] });
   for (const black of [false, true]) {
+    if (black) await sleep(30000 - (Date.now() % 30000) + 1500);         // un code TOTP ne sert qu'une fois : fenêtre suivante
     const ctx = await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 1000, height: 700 } });
     if (black) await ctx.addInitScript(() => {
       const real = Object.getOwnPropertyDescriptor(HTMLVideoElement.prototype, 'videoWidth').get;
