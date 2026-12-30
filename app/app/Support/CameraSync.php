@@ -24,7 +24,7 @@ final class CameraSync
                 'username' => $cred['u'], 'password' => $cred['p'], 'enabled' => (bool) $c->enabled,
                 'ptz_plan' => PtzPlan::for($c->id, $eff['patrol']),
                 'record' => ['mode' => $eff['record_mode'], 'audio' => (bool) $c->record_audio, 'pre_s' => (int) $c->pre_roll_s, 'post_s' => (int) $c->post_roll_s, 'schedule' => $c->record_schedule ? $c->record_schedule + ['tz' => (string) config('nvr.timezone')] : null, 'detect' => $eff['detect']],
-                'ai' => Ai::camera($c->ai),
+                'ai' => Ai::cameraForCore($c->ai),
                 'light' => ['enabled' => (bool) (($c->light ?? [])['enabled'] ?? false)],
                 'faces' => ['enabled' => Faces::cameraActive($c)],
             ];

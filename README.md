@@ -36,7 +36,7 @@ Variables utiles : `NVR_REQUIRE_MOUNT=0` (un seul disque, `/mnt/nvr` n'est qu'un
 | Diagnostic d'une caméra | `/opt/nvr/venv/bin/python -m nvr_core.diag <IP> [--move] [--light]` (le mot de passe est demandé, jamais affiché) |
 | Purger l'enregistré | **Caméras → Stockage** (purge ciblée ou totale) ; automatique : rétention 7 jours (réglable) |
 | Sauvegarde hors site, restauration | `docs/SAUVEGARDE.md` |
-| Visages, invitations, écrans sans connexion, IA, lumière | `docs/VISAGES.md`, `docs/INVITATIONS.md`, `docs/PHASE5.md`, `docs/LUMIERE.md` |
+| Visages, invitations, écrans sans connexion, IA (locale ou 1min.ai), lumière | `docs/VISAGES.md`, `docs/INVITATIONS.md`, `docs/IA_LOCALE.md`, `docs/PHASE5.md`, `docs/LUMIERE.md` |
 | Désinstaller | `./uninstall.sh --dry-run` puis `./uninstall.sh` (conserve les données) ; options `--delete-*` avec confirmation écrite |
 
 ## Documentation
@@ -63,7 +63,7 @@ Variables utiles : `NVR_REQUIRE_MOUNT=0` (un seul disque, `/mnt/nvr` n'est qu'un
 2. **Votre annuaire LDAP (Synology)** : LDAPS/StartTLS avec certificat vérifié, groupes `nvr_admins` / `nvr_users` / `nvr_viewers`, coupure en moins de 5 minutes après retrait d'un groupe, invitation par e-mail.
 3. **Votre SMTP** : envoi du code 2FA, des invitations et du message de test.
 4. **Vos téléphones** : installation PWA (Android ; iOS : ajout à l'écran d'accueil), notifications, ouverture de la timeline au clic, direct en 4G/5G (WebRTC puis repli MSE), écrans sans connexion sur tablette/TV.
-5. **1min.ai** : clé, modèle, avertissement RGPD, coût réel, qualité des verdicts (le client n'a été exercé que contre un serveur simulé).
+5. **IA** : le modèle local sur vos caméras (nuit, distance, faux positifs, charge CPU, seuil) ; et, si vous gardez 1min.ai, clé, modèle, avertissement RGPD, coût réel, qualité des verdicts (ce client n'a été exercé que contre un serveur simulé).
 6. **Sauvegarde hors site** vers votre ZimaOS (SMB, débit via Tailscale) et **restauration** complète sur une machine de secours.
 7. **Reconnaissance de visages** : qualité sur vos caméras (distance, angle, nuit), seuils, texte des notifications.
 8. **Pare-feu, fail2ban, démarrage de chaque service durci** sur Debian : `nft list ruleset`, `fail2ban-client status nvr-auth`, `systemctl status …`.

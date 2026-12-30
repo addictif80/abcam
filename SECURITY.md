@@ -33,7 +33,7 @@ doivent être **changés immédiatement**, sans attendre la correction.
 | Vol du disque ou de la base | identifiants des caméras et secrets chiffrés (AES-256-GCM), clé **hors base** ; sauvegarde hors site chiffrée avant l'envoi |
 | Falsification des enregistrements ou du journal | journal d'intégrité signé (chaîne HMAC), ancre envoyée hors site, vérification périodique |
 | Mise à jour malveillante ou défaillante | versions **taguées** uniquement, dépôt propre exigé, sauvegarde de la base, test de santé, **retour arrière automatique** ; dépendances Python figées avec empreintes SHA-256 |
-| Données envoyées à un tiers | IA désactivée par défaut, activation par caméra avec avertissement, masques appliqués avant l'envoi, journal des envois (jamais le contenu) |
+| Données envoyées à un tiers | IA désactivée par défaut ; **modèle local disponible (rien ne sort, fichiers vérifiés par SHA-256)** ; avec 1min.ai : activation par caméra avec avertissement et reconnaissance obligatoire, masques appliqués avant l'envoi, journal des envois (jamais le contenu) |
 
 ## Hors périmètre (à votre charge)
 

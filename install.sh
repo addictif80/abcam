@@ -94,18 +94,21 @@ log "Python"
 /opt/nvr/venv/bin/pip install --quiet --no-deps --upgrade "$SRC/core"
 chmod -R go=rX /opt/nvr/venv
 
-# --- Modèles de reconnaissance de visages (OpenCV Zoo : YuNet = MIT, SFace = Apache-2.0) : fichiers figés, vérifiés par SOMME DE CONTRÔLE avant usage ---
-# La fonction reste désactivée tant qu'elle n'est pas activée dans le panneau ; sans ces fichiers elle est simplement indisponible (rien d'autre n'est affecté).
-log "Modèles de visages"
+# --- Modèles locaux : visages (OpenCV Zoo : YuNet = MIT, SFace = Apache-2.0) et détection d'objets (YOLOX, Apache-2.0) : fichiers figés, vérifiés par SOMME DE CONTRÔLE avant usage ---
+# Les fonctions restent désactivées tant qu'elles ne sont pas activées dans le panneau ; sans ces fichiers elles sont simplement indisponibles (rien d'autre n'est affecté).
+log "Modèles locaux (visages, détection d'objets)"
 install -d -m 0755 /opt/nvr/models
 fetch_model() {   # nom somme-sha256 url
   local f="/opt/nvr/models/$1"
   if [ -f "$f" ] && [ "$(sha256sum "$f" | cut -d' ' -f1)" = "$2" ]; then return 0; fi
   if curl -fsSL --retry 3 --max-time 300 -o "$f.part" "$3" && [ "$(sha256sum "$f.part" | cut -d' ' -f1)" = "$2" ]; then mv "$f.part" "$f"; chmod 0644 "$f"
-  else rm -f "$f.part"; warn "modèle $1 non installé (réseau ou somme de contrôle différente) : la reconnaissance de visages restera indisponible."; return 1; fi
+  else rm -f "$f.part"; warn "modèle $1 non installé (réseau ou somme de contrôle différente) : la fonction qui l'utilise (${4:-visages}) restera indisponible."; return 1; fi
 }
 fetch_model face_detection_yunet_2023mar.onnx 8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4 "https://media.githubusercontent.com/media/opencv/opencv_zoo/main/models/face_detection_yunet/face_detection_yunet_2023mar.onnx" || true
 fetch_model face_recognition_sface_2021dec.onnx 0ba9fbfa01b5270c96627c4ef784da859931e02f04419c829e83484087c34e79 "https://media.githubusercontent.com/media/opencv/opencv_zoo/main/models/face_recognition_sface/face_recognition_sface_2021dec.onnx" || true
+# YOLOX 0.1.1rc0 (Megvii, Apache-2.0) : IA locale (personne, véhicule, animal). « s » = précis (36 Mo), « tiny » = léger (20 Mo). Mêmes sommes de contrôle que core/nvr_core/localai.py.
+fetch_model yolox_s.onnx c5c2d13e59ae883e6af3b45daea64af4833a4951c92d116ec270d9ddbe998063 "https://github.com/Megvii-BaseDetection/YOLOX/releases/download/0.1.1rc0/yolox_s.onnx" "IA locale" || true
+fetch_model yolox_tiny.onnx 427cc366d34e27ff7a03e2899b5e3671425c262ea2291f88bb942bc1cc70b0f7 "https://github.com/Megvii-BaseDetection/YOLOX/releases/download/0.1.1rc0/yolox_tiny.onnx" "IA locale" || true
 
 # --- Base de données (socket Unix, authentification par utilisateur système) -----
 log "MariaDB"

@@ -67,3 +67,7 @@ Principe de lecture : chaque ligne dit si le point a été **exécuté** (test a
 5. **Essai de 72 h** (coupures réseau, redémarrage, disque plein) : procédure dans `docs/ESSAI_72H.md`, **à exécuter par vous sur la VM** ; non réalisé.
 6. **Conformité juridique** : voir `docs/RGPD.md`, ce n'est pas un avis juridique.
 7. **Caméras** : leur micrologiciel et leur exposition à Internet relèvent de vous (réseau isolé).
+
+## Ajout postérieur à la revue : IA locale
+
+Le fournisseur d'IA local (`docs/IA_LOCALE.md`) a été ajouté après la revue ci-dessus. Points de sécurité vérifiés par test : fichiers du modèle **jamais chargés** s'ils sont absents ou altérés (somme SHA-256, même pour un octet), nom de modèle validé par liste fermée (jamais un chemin), OpenCV importé à la demande et sondé dans un processus à part (un OpenCV cassé ne fait pas tomber `nvr-core`), **aucune connexion réseau pendant l'analyse** (test qui l'interdit), 0 octet « envoyé » dans le journal, réponse produite au même format strict que le fournisseur tiers (`parse_analysis`), image illisible → erreur normalisée (jamais d'événement bloqué « en attente »), bascule vers 1min.ai **sans envoi** tant que la reconnaissance n'est pas donnée caméra par caméra. Le téléchargement du modèle à l'installation passe par `github.com` (versions figées, somme vérifiée) ; `bandit` (aucun signalement nouveau : seul reste le B323 déjà traité, TLS d'essai verrouillé) et `pip-audit` (0 vulnérabilité) ont été relancés ; aucune dépendance n'a été ajoutée.

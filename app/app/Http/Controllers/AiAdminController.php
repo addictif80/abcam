@@ -38,7 +38,8 @@ class AiAdminController extends Controller
             'images' => $l->images, 'kb' => (int) round($l->bytes / 1024), 'ms' => $l->latency_ms, 'outcome' => $l->outcome, 'model' => $l->model])->all();
 
         return view('admin.ai', [
-            'settings' => ['enabled' => Settings::get('ai_enabled', '0') === '1', 'model' => Ai::model(), 'quota' => Ai::quota(), 'key_set' => Settings::has('ai_api_key')],
+            'settings' => ['enabled' => Settings::get('ai_enabled', '0') === '1', 'model' => Ai::model(), 'quota' => Ai::quota(), 'key_set' => Settings::has('ai_api_key'),
+                'provider' => Ai::provider(), 'local_model' => Ai::localModel(), 'local_conf' => Ai::localConf(), 'local_models' => Ai::LOCAL_MODELS],
             'state' => Ai::state(), 'live' => $live, 'tz' => config('nvr.timezone'), 'codes' => Ai::CODES,
             'today' => ['requests' => (int) $usage->where('day', $today)->sum('requests'), 'images' => (int) $usage->where('day', $today)->sum('images'), 'ok' => (int) $usage->where('day', $today)->sum('ok'),
                 'none' => (int) $usage->where('day', $today)->sum('none'), 'failed' => (int) $usage->where('day', $today)->sum('failed'), 'skipped' => (int) $usage->where('day', $today)->sum('skipped')],
@@ -55,26 +56,52 @@ class AiAdminController extends Controller
 
     public function save(Request $request): JsonResponse
     {
-        $d = $request->validate(['enabled' => ['required', 'boolean'], 'model' => $this->modelRule(), 'daily_quota' => ['required', 'integer', 'between:0,100000'], 'api_key' => ['nullable', 'string', 'max:300', 'regex:/^[\x21-\x7e]+$/']]);
+        $provider = $request->input('provider') === 'local' ? 'local' : '1min';                       // absent ou inconnu : 1min.ai (comportement d'origine)
+        $d = $request->validate(['enabled' => ['required', 'boolean'], 'provider' => ['nullable', 'in:1min,local'], 'model' => $provider === '1min' ? $this->modelRule() : ['nullable', 'string', 'regex:/^[A-Za-z0-9._:\/-]{0,60}$/'],
+            'daily_quota' => ['required', 'integer', 'between:0,100000'], 'api_key' => ['nullable', 'string', 'max:300', 'regex:/^[\x21-\x7e]+$/'],
+            'local_model' => ['nullable', 'in:'.implode(',', array_keys(Ai::LOCAL_MODELS))], 'local_conf' => ['nullable', 'integer', 'between:20,90']]);
         $key = trim((string) ($d['api_key'] ?? ''));
-        if ($d['enabled'] && $key === '' && ! Settings::has('ai_api_key')) {
+        if ($d['enabled'] && $provider === '1min' && $key === '' && ! Settings::has('ai_api_key')) {
             return response()->json(['message' => 'Saisissez la clé API 1min.ai avant d\'activer l\'analyse.'], 422);
         }
         Settings::set('ai_enabled', $d['enabled'] ? '1' : '0');
-        Settings::set('ai_model', $d['model']);
+        Settings::set('ai_provider', $provider);
+        if (! empty($d['model'])) {
+            Settings::set('ai_model', $d['model']);
+        }
         Settings::set('ai_daily_quota', (string) $d['daily_quota']);
+        if ($provider === 'local') {
+            Settings::set('ai_local_model', $d['local_model'] ?? 'yolox_s');
+            Settings::set('ai_local_conf', (string) ($d['local_conf'] ?? 45));
+        }
         if ($key !== '') {
             Settings::set('ai_api_key', $key, true);
         }
-        Audit::record('ai_settings_changed', $request->user()->id, $request->user()->login, ($d['enabled'] ? 'activée' : 'désactivée').', modèle '.$d['model'].', quota '.$d['daily_quota'].'/jour'.($key !== '' ? ', clé remplacée' : ''));
+        // Passer au service tiers : les caméras activées seulement « en local » n'ont pas reconnu l'envoi d'images à un tiers. Elles n'enverront RIEN tant que ce n'est pas fait (Ai::effective).
+        $needAck = $provider === '1min' && $d['enabled'] ? Camera::all()->filter(fn ($c) => Ai::camera($c->ai)['enabled'] && empty(Ai::camera($c->ai)['ack_at']))->count() : 0;
+        Audit::record('ai_settings_changed', $request->user()->id, $request->user()->login, ($d['enabled'] ? 'activée' : 'désactivée').', fournisseur '.($provider === 'local' ? 'local ('.($d['local_model'] ?? 'yolox_s').', seuil '.($d['local_conf'] ?? 45).' %)' : '1min.ai, modèle '.($d['model'] ?? '')).', quota '.$d['daily_quota'].'/jour'.($key !== '' ? ', clé remplacée' : ''));
         $sync = CameraSync::push($this->core);
 
-        return response()->json(['ok' => true, 'sync' => $sync['ok']]);
+        return response()->json(['ok' => true, 'sync' => $sync['ok'], 'needs_ack' => $needAck]);
     }
 
-    /** Test de connexion : une requête TEXTE minimale (aucune image) avec la clé saisie ou enregistrée. */
+    /** Test : service tiers = une requête TEXTE minimale (aucune image) avec la clé saisie ou enregistrée ; modèle local = fichier présent, intact, chargé, une analyse d'essai (rien ne sort). */
     public function test(Request $request): JsonResponse
     {
+        if ($request->input('provider') === 'local') {
+            $d = $request->validate(['local_model' => ['nullable', 'in:'.implode(',', array_keys(Ai::LOCAL_MODELS))]]);
+            try {
+                [$code, $r] = $this->core->post('/ai/test', ['provider' => 'local', 'local_model' => $d['local_model'] ?? 'yolox_s'], 120);
+            } catch (CoreUnavailable) {
+                return response()->json(['ok' => false, 'message' => 'Le service nvr-core est injoignable.']);
+            }
+            Audit::record('ai_test', $request->user()->id, $request->user()->login, 'local '.(($r['ok'] ?? false) ? 'ok' : (string) ($r['code'] ?? 'erreur')));
+            if ($code === 200 && ($r['ok'] ?? false)) {
+                return response()->json(['ok' => true, 'latency_ms' => $r['latency_ms'] ?? null, 'model' => $r['model'] ?? null, 'local' => true]);
+            }
+
+            return response()->json(['ok' => false, 'message' => Ai::CODES['model'], 'code' => $r['code'] ?? 'model']);
+        }
         $d = $request->validate(['model' => $this->modelRule(), 'api_key' => ['nullable', 'string', 'max:300', 'regex:/^[\x21-\x7e]+$/']]);
         $key = trim((string) ($d['api_key'] ?? '')) ?: (string) Settings::get('ai_api_key', '');
         if ($key === '') {
@@ -115,7 +142,9 @@ class AiAdminController extends Controller
             'suppress_none' => ['required', 'boolean'], 'acknowledge' => ['nullable', 'boolean'],
             'gate' => ['nullable', 'boolean'], 'gate_wait_s' => ['nullable', 'integer', 'between:5,60'], 'tune' => ['nullable', 'in:off,suggest,auto']]);
         $cur = Ai::camera($camera->ai);
-        if ($d['enabled'] && ! $cur['enabled'] && ! ($d['acknowledge'] ?? false)) {
+        $thirdParty = Ai::provider() === '1min';
+        $needAck = $thirdParty && $d['enabled'] && (! $cur['enabled'] || empty($cur['ack_at']));         // service tiers : reconnaissance à chaque activation ; modèle local : rien ne sort, aucune case
+        if ($needAck && ! ($d['acknowledge'] ?? false)) {
             return response()->json(['message' => 'Cochez la case de reconnaissance : des images de cette caméra seront envoyées à un service tiers.'], 422);
         }
         $tune = $d['tune'] ?? $cur['tune'];
@@ -124,7 +153,7 @@ class AiAdminController extends Controller
             // La « base » du réglage automatique est la sensibilité choisie par l'administrateur au moment où on l'active : le réglage ne la dépasse jamais.
             'tune_baseline' => $tune !== 'off' ? ($cur['tune'] === 'off' || $cur['tune_baseline'] === null ? (int) ($camera->detect['sensitivity'] ?? 5) : $cur['tune_baseline']) : null,
             'tune_last_at' => $tune !== 'off' && $cur['tune'] === 'off' ? now('UTC')->format('Y-m-d\TH:i:s\Z') : $cur['tune_last_at'], 'tune_lock_until' => $cur['tune_lock_until'],
-            'ack_at' => ($d['enabled'] && ! $cur['enabled']) ? now('UTC')->format('Y-m-d\TH:i:s\Z') : $cur['ack_at'], 'ack_by' => ($d['enabled'] && ! $cur['enabled']) ? $request->user()->login : $cur['ack_by']];
+            'ack_at' => $needAck ? now('UTC')->format('Y-m-d\TH:i:s\Z') : $cur['ack_at'], 'ack_by' => $needAck ? $request->user()->login : $cur['ack_by']];
         $camera->forceFill(['ai' => $new])->save();
         Audit::record($d['enabled'] ? 'ai_camera_enabled' : 'ai_camera_disabled', $request->user()->id, $request->user()->login, "caméra {$camera->id} : {$d['images']} image(s), délai {$d['min_interval_s']} s, alerte ".(($d['gate'] ?? false) ? 'après analyse' : 'immédiate').", réglage du seuil $tune");
         $sync = CameraSync::push($this->core);

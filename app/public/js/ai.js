@@ -13,16 +13,34 @@
   }
   const el = (tag, props, ...kids) => { const e = Object.assign(document.createElement(tag), props || {}); kids.forEach((k) => e.append(k)); return e; };
   const show = (box, ok, text) => { box.replaceChildren(el('div', { className: ok ? '' : 'err', textContent: (ok ? '✔ ' : '✘ ') + text })); };
-  const settings = () => ({ enabled: $('a_enabled').checked, model: $('a_model').value.trim(), daily_quota: Number($('a_quota').value || 0), api_key: $('a_key').value.trim() || null });
+  // Fournisseur ENREGISTRÉ (celui qui s'applique aux caméras) ; la liste déroulante ne le change qu'à l'enregistrement.
+  let provider = root.dataset.provider === 'local' ? 'local' : '1min';
+  const settings = () => ({ enabled: $('a_enabled').checked, provider: $('a_provider').value, model: $('a_model').value.trim(), daily_quota: Number($('a_quota').value || 0), api_key: $('a_key').value.trim() || null,
+    local_model: $('a_lmodel').value, local_conf: Number($('a_lconf').value || 45) });
+  const sections = () => {
+    const local = $('a_provider').value === 'local';
+    $('p-local').hidden = !local; $('info-local').hidden = !local; $('p-1min').hidden = local; $('warn-1min').hidden = local;
+  };
+  $('a_provider').addEventListener('change', sections);
 
   $('a_save').addEventListener('click', async () => {
     const r = await post('/admin/ia/reglages', settings());
-    if (r.status === 200) { show($('a_msg'), true, 'Réglages enregistrés.'); $('a_key').value = ''; }
-    else show($('a_msg'), false, r.data.message || Object.values(r.data.errors || {}).flat().join(' ') || 'Refusé.');
+    if (r.status === 200) {
+      show($('a_msg'), true, 'Réglages enregistrés.' + (r.data.needs_ack ? ' ' + r.data.needs_ack + ' caméra(s) n\'enverront rien tant que vous n\'aurez pas reconnu, pour chacune, l\'envoi d\'images à un tiers (section « Par caméra »).' : ''));
+      $('a_key').value = ''; provider = $('a_provider').value; root.dataset.provider = provider;
+      $('a_cams').replaceChildren(...cameras.map(card));                                 // les cases de reconnaissance dépendent du fournisseur
+    } else show($('a_msg'), false, r.data.message || Object.values(r.data.errors || {}).flat().join(' ') || 'Refusé.');
   });
   $('a_test').addEventListener('click', async () => {
     $('a_msg').textContent = 'Test en cours…';
-    const s = settings(); const r = await post('/admin/ia/test', { model: s.model, api_key: s.api_key });
+    const s = settings();
+    if (s.provider === 'local') {
+      const l = await post('/admin/ia/test', { provider: 'local', local_model: s.local_model });
+      if (l.data.ok) show($('a_msg'), true, 'Modèle local chargé et vérifié (' + l.data.model + ') : une analyse prend ' + l.data.latency_ms + ' ms. Rien n\'est sorti de la machine.');
+      else show($('a_msg'), false, l.data.message || 'Échec.');
+      return;
+    }
+    const r = await post('/admin/ia/test', { model: s.model, api_key: s.api_key });
     if (r.status === 422) show($('a_msg'), false, 'Modèle invalide.');
     else if (r.data.ok) show($('a_msg'), true, 'Connexion à 1min.ai réussie (' + r.data.model + ', ' + r.data.latency_ms + ' ms)' + (r.data.credit_limit ? ' · crédits ' + r.data.credit_used + ' / ' + r.data.credit_limit : '') + '. Aucune image envoyée pour ce test.');
     else show($('a_msg'), false, r.data.message || 'Échec.');
@@ -56,7 +74,7 @@
   function card(c) {
     const a = c.ai; const box = el('div', { className: 'card aicam' }); box.dataset.cam = c.id;
     box.appendChild(el('strong', { textContent: c.name }));
-    const privacy = c.masks || c.zones ? c.masks + ' masque(s), ' + c.zones + ' zone(s) surveillée(s) : appliqués avant tout envoi.' : 'Aucun masque ni zone définis : l\'image entière partirait. Dessinez des masques dans l\'écran Caméras (voie publique, voisins).';
+    const privacy = c.masks || c.zones ? c.masks + ' masque(s), ' + c.zones + ' zone(s) surveillée(s) : appliqués avant ' + (provider === 'local' ? 'l\'analyse.' : 'tout envoi.') : (provider === 'local' ? 'Aucun masque ni zone définis : l\'image entière est analysée (sur ce serveur). ' : 'Aucun masque ni zone définis : l\'image entière partirait. ') + 'Dessinez des masques dans l\'écran Caméras (voie publique, voisins).';
     box.appendChild(el('div', { className: c.masks || c.zones ? 'muted' : 'err', textContent: privacy, style: 'color:' + (c.masks || c.zones ? '' : '#ffb020') }));
     const on = el('input', { type: 'checkbox', checked: a.enabled, style: 'width:auto' }); on.className = 'ai-on';
     const imgs = el('select', { style: 'width:auto' }); imgs.className = 'ai-images'; [1, 2, 3].forEach((n) => imgs.appendChild(el('option', { value: n, textContent: n + ' image' + (n > 1 ? 's' : ''), selected: a.images === n })));
@@ -75,13 +93,14 @@
       el('div', { style: 'margin:.7rem 0 .2rem;font-weight:600' }, 'Réglage du seuil de détection'), el('div', { className: 'row', style: 'gap:.5rem;align-items:center' }, tune),
       tuneBox(c),
     );
-    if (!a.enabled) box.appendChild(el('label', { style: 'display:flex;gap:.5rem;align-items:flex-start;font-weight:400;border:1px solid #d9a21b;border-radius:.4rem;padding:.4rem' }, ack, 'Je comprends que, pour cette caméra, des images prises lors des mouvements seront envoyées à un service tiers (1min.ai et son modèle d\'IA), et que je dois en informer les personnes concernées.'));
+    if (provider === 'local') box.appendChild(el('div', { className: 'muted', textContent: a.enabled ? 'Activée : analyse locale, rien n\'est envoyé à un tiers.' : 'Analyse locale : rien n\'est envoyé à un tiers, aucune case à cocher.' }));
+    else if (!a.enabled || !a.ack_at) box.appendChild(el('label', { style: 'display:flex;gap:.5rem;align-items:flex-start;font-weight:400;border:1px solid #d9a21b;border-radius:.4rem;padding:.4rem' }, ack, 'Je comprends que, pour cette caméra, des images prises lors des mouvements seront envoyées à un service tiers (1min.ai et son modèle d\'IA), et que je dois en informer les personnes concernées.'));
     else box.appendChild(el('div', { className: 'muted', textContent: 'Activée' + (a.ack_by ? ' par ' + a.ack_by : '') + (a.ack_at ? ' le ' + a.ack_at.slice(0, 10) : '') + '.' }));
     const msg = el('span', { className: 'muted', ariaLive: 'polite' });
     const save = el('button', { type: 'button', className: 'sm js-save', textContent: 'Enregistrer' });
     save.addEventListener('click', async () => {
       const r = await post('/admin/ia/cameras/' + c.id, { enabled: on.checked, images: Number(imgs.value), min_interval_s: Number(gap.value), suppress_none: sup.checked, acknowledge: ack.checked, gate: mode.value === '1', gate_wait_s: Number(wait.value), tune: tune.value });
-      if (r.status === 200) { msg.textContent = 'Enregistré.'; a.enabled = on.checked; a.ack_at = r.data.ack_at; a.ack_by = a.ack_by || 'vous'; if (on.checked && ack.checked && ack.parentElement) ack.parentElement.replaceWith(el('div', { className: 'muted', textContent: 'Activée.' })); }
+      if (r.status === 200) { msg.textContent = 'Enregistré.'; a.enabled = on.checked; a.ack_at = r.data.ack_at || a.ack_at; a.ack_by = a.ack_by || 'vous'; if (on.checked && ack.checked && ack.parentElement) ack.parentElement.replaceWith(el('div', { className: 'muted', textContent: 'Activée.' })); }
       else msg.textContent = r.data.message || Object.values(r.data.errors || {}).flat().join(' ') || 'Refusé.';
     });
     box.append(el('div', { className: 'row', style: 'gap:.3rem;align-items:center;margin-top:.4rem' }, save, msg));

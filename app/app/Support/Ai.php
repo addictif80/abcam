@@ -19,11 +19,40 @@ final class Ai
         'network' => '1min.ai est injoignable depuis le serveur (réseau, pare-feu).',
         'bad_response' => 'Réponse de 1min.ai inattendue.',
         'config' => 'Configuration incomplète (clé absente ou image inutilisable).',
+        'model' => 'Modèle local absent, altéré ou illisible : relancez l\'installation (./install.sh) pour le télécharger et le vérifier.',
     ];
+
+    /** Fournisseurs : « 1min » = service tiers (des images quittent la maison) ; « local » = modèle sur cette machine (rien ne sort). */
+    public const PROVIDERS = ['1min', 'local'];
+
+    /** Modèles locaux : nom => libellé. Les fichiers et leurs sommes de contrôle sont ceux de core/nvr_core/localai.py. */
+    public const LOCAL_MODELS = [
+        'yolox_s' => 'YOLOX-s : précis (≈ 140 ms par image sur 4 cœurs)',
+        'yolox_tiny' => 'YOLOX-tiny : léger (≈ 40 ms par image)',
+    ];
+
+    public static function provider(): string
+    {
+        $p = Settings::get('ai_provider', '1min');
+
+        return in_array($p, self::PROVIDERS, true) ? $p : '1min';
+    }
+
+    public static function localModel(): string
+    {
+        $m = Settings::get('ai_local_model', 'yolox_s');
+
+        return array_key_exists($m, self::LOCAL_MODELS) ? $m : 'yolox_s';
+    }
+
+    public static function localConf(): int
+    {
+        return max(20, min(90, (int) Settings::get('ai_local_conf', '45')));
+    }
 
     public static function enabled(): bool
     {
-        return Settings::get('ai_enabled', '0') === '1' && Settings::has('ai_api_key');
+        return Settings::get('ai_enabled', '0') === '1' && (self::provider() === 'local' || Settings::has('ai_api_key'));
     }
 
     public static function model(): string
@@ -43,7 +72,10 @@ final class Ai
             return null;
         }
 
-        return ['enabled' => true, 'api_key' => (string) Settings::get('ai_api_key'), 'model' => self::model(), 'daily_quota' => self::quota(), 'tz' => (string) config('nvr.timezone')];
+        $local = self::provider() === 'local';
+
+        return ['enabled' => true, 'provider' => self::provider(), 'api_key' => $local ? '' : (string) Settings::get('ai_api_key'), 'model' => self::model(), 'daily_quota' => self::quota(), 'tz' => (string) config('nvr.timezone'),
+            'local_model' => self::localModel(), 'local_conf' => self::localConf()];
     }
 
     /** @return array{enabled:bool,images:int,min_interval_s:int,suppress_none:bool,ack_at:?string,ack_by:?string,gate:bool,gate_wait_s:int,tune:string,tune_baseline:?int,tune_last_at:?string,tune_lock_until:?string} */
@@ -60,9 +92,27 @@ final class Ai
             'tune_last_at' => $r['tune_last_at'] ?? null, 'tune_lock_until' => $r['tune_lock_until'] ?? null];
     }
 
+    /**
+     * La caméra est-elle RÉELLEMENT analysée ? Avec le fournisseur tiers, il faut en plus que l'envoi d'images ait été reconnu (date et auteur) pour CETTE caméra : si l'on bascule du
+     * modèle local vers 1min.ai, une caméra activée « en local » n'envoie donc rien tant que l'administrateur n'a pas coché la reconnaissance.
+     */
+    public static function effective(array $cfg): bool
+    {
+        return $cfg['enabled'] && (self::provider() === 'local' || ! empty($cfg['ack_at']));
+    }
+
+    /** Réglages d'une caméra tels qu'envoyés à nvr-core : « activée » seulement si elle l'est réellement. */
+    public static function cameraForCore(?array $raw): array
+    {
+        $c = self::camera($raw);
+        $c['enabled'] = self::effective($c);
+
+        return $c;
+    }
+
     public static function cameraActive(object $camera): bool
     {
-        return self::enabled() && self::camera(is_string($camera->ai ?? null) ? json_decode($camera->ai, true) : ($camera->ai ?? null))['enabled'];
+        return self::enabled() && self::effective(self::camera(is_string($camera->ai ?? null) ? json_decode($camera->ai, true) : ($camera->ai ?? null)));
     }
 
     /** @return array<string,string> */

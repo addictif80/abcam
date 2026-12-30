@@ -55,7 +55,7 @@ PROMPT = (
 
 
 class AiError(Exception):
-    """Erreur normalisée du fournisseur. `code` : auth | credits | rate | request | timeout | server | network | bad_response | config."""
+    """Erreur normalisée du fournisseur. `code` : auth | credits | rate | request | timeout | server | network | bad_response | config | model (fichier du modèle local absent ou altéré)."""
 
     def __init__(self, code: str, status: int = 0, retry_after: float = 0.0):
         super().__init__(f"{code}:{status}")
@@ -307,6 +307,14 @@ class GlobalAi:
     tz: str = "Europe/Paris"
     base_url: str = BASE_URL
     verify_tls: bool = True
+    provider: str = "1min"             # « 1min » : service tiers (images envoyées) · « local » : modèle sur cette machine (rien ne sort)
+    local_model: str = "yolox_s"
+    local_conf: int = 45               # seuil de confiance du modèle local, en %
+
+    @property
+    def usable(self) -> bool:
+        """Le fournisseur choisi a ce qu'il lui faut : une clé pour 1min.ai ; rien pour le modèle local (ses fichiers sont contrôlés au chargement)."""
+        return self.provider == "local" or bool(self.api_key)
 
 
 def parse_global(raw, base_url: str = BASE_URL, verify_tls: bool = True) -> GlobalAi:
@@ -320,7 +328,15 @@ def parse_global(raw, base_url: str = BASE_URL, verify_tls: bool = True) -> Glob
         ZoneInfo(tz)
     except Exception:  # noqa: BLE001
         tz = "Europe/Paris"
-    return GlobalAi(bool(raw.get("enabled")), str(raw.get("api_key") or ""), model, max(0, min(100000, int(raw.get("daily_quota") or 0))), tz, base_url, verify_tls)
+    provider = "local" if raw.get("provider") == "local" else "1min"
+    local_model = str(raw.get("local_model") or "yolox_s")
+    if local_model not in ("yolox_s", "yolox_tiny"):
+        local_model = "yolox_s"
+    try:
+        local_conf = max(20, min(90, int(raw.get("local_conf") or 45)))
+    except (TypeError, ValueError):
+        local_conf = 45
+    return GlobalAi(bool(raw.get("enabled")), str(raw.get("api_key") or ""), model, max(0, min(100000, int(raw.get("daily_quota") or 0))), tz, base_url, verify_tls, provider, local_model, local_conf)
 
 
 def parse_cam(raw, zones=None, masks=None) -> CamAi:
@@ -329,9 +345,11 @@ def parse_cam(raw, zones=None, masks=None) -> CamAi:
 
 
 class AiManager:
-    def __init__(self, db: Db, grab, ffmpeg: str = "ffmpeg", clock=time.time, provider_factory=None, frame_gap: float = FRAME_GAP_S):
-        self.db, self.grab, self.ffmpeg, self.clock, self.frame_gap = db, grab, ffmpeg, clock, frame_gap
-        self.provider_factory = provider_factory or (lambda g: OneMinProvider(g.api_key, g.model, g.base_url, g.verify_tls))
+    def __init__(self, db: Db, grab, ffmpeg: str = "ffmpeg", clock=time.time, provider_factory=None, frame_gap: float = FRAME_GAP_S, models_dir: str = "/opt/nvr/models"):
+        self.db, self.grab, self.ffmpeg, self.clock, self.frame_gap, self.models_dir = db, grab, ffmpeg, clock, frame_gap, models_dir
+        self._local = None                                                      # modèle local chargé UNE fois (clé : modèle, seuil), pas à chaque analyse
+        self._cv_ok = None
+        self.provider_factory = provider_factory or self._default_provider
         self.g = GlobalAi()
         self.cams: dict[int, CamAi] = {}
         self.q: "queue.Queue[tuple[int, int, float]]" = queue.Queue()
@@ -344,14 +362,33 @@ class AiManager:
         self.thread: threading.Thread | None = None
         self.busy = 0
 
+    def _default_provider(self, g: GlobalAi):
+        if g.provider == "local":
+            from . import faces, localai                                        # import tardif : OpenCV n'est chargé que si l'IA locale sert
+            if self._cv_ok is None:
+                self._cv_ok = faces.cv_ok()                                     # essayé dans un processus à part : un OpenCV cassé ne doit jamais faire tomber nvr-core
+            if not self._cv_ok:
+                raise AiError("model")
+            key = (g.local_model, g.local_conf)
+            if self._local is None or self._local[0] != key:
+                self._local = (key, localai.LocalProvider(self.models_dir, g.local_model, g.local_conf))
+            return self._local[1]
+        return OneMinProvider(g.api_key, g.model, g.base_url, g.verify_tls)
+
+    @property
+    def model_label(self) -> str:
+        return f"{self.g.local_model} (local)" if self.g.provider == "local" else self.g.model
+
     # --- configuration (à chaque synchronisation) ----------------------------------------------------------------------------------------------------
     def configure(self, g: GlobalAi, cams: dict[int, CamAi]) -> None:
         with self.lock:
-            changed_key = (g.api_key, g.model) != (self.g.api_key, self.g.model)
+            changed_key = (g.api_key, g.model, g.provider, g.local_model, g.local_conf) != (self.g.api_key, self.g.model, self.g.provider, self.g.local_model, self.g.local_conf)
             self.g, self.cams = g, cams
-            if changed_key and self.blocked_reason in ("auth", "request", "config"):        # une nouvelle clé / un autre modèle lève un blocage dû à la configuration
+            if changed_key and self.blocked_reason in ("auth", "request", "config", "model"):        # une nouvelle clé / un autre modèle lève un blocage dû à la configuration
                 self.blocked_until, self.blocked_reason, self.consecutive = 0.0, "", 0
-        if g.enabled and g.api_key and any(c.enabled for c in cams.values()) and not (self.thread and self.thread.is_alive()):
+            if changed_key:
+                self._local = None
+        if g.enabled and g.usable and any(c.enabled for c in cams.values()) and not (self.thread and self.thread.is_alive()):
             self.stop.clear()
             self.thread = threading.Thread(target=self._run, daemon=True, name="ia")
             self.thread.start()
@@ -361,7 +398,7 @@ class AiManager:
 
     def active(self, cam: int) -> bool:
         c = self.cams.get(cam)
-        return bool(self.g.enabled and self.g.api_key and c and c.enabled)
+        return bool(self.g.enabled and self.g.usable and c and c.enabled)
 
     # --- consommation ------------------------------------------------------------------------------------------------------------------------------------
     def _day(self) -> str:
@@ -464,11 +501,15 @@ class AiManager:
                 raise AiError("config")
             self._bump(cam, requests=1, images=len(images))
             res = self.g_provider().analyze(images)
-            an = parse_analysis(res.text)
+            an = parse_analysis(res.text)                                                  # MÊME validation stricte pour tous les fournisseurs
         except AiError as e:
-            self._fail(eid, cam, e, len(images), sum(len(i) for i in images), int((time.monotonic() - t0) * 1000))
+            self._fail(eid, cam, e, len(images), 0 if self.g.provider == "local" else sum(len(i) for i in images), int((time.monotonic() - t0) * 1000))
             return
         except (ValueError, OSError, subprocess.SubprocessError):
+            self._fail(eid, cam, AiError("config"), len(images), 0, int((time.monotonic() - t0) * 1000))
+            return
+        except Exception:  # noqa: BLE001 — filet de sécurité : un défaut imprévu d'un fournisseur ne doit jamais laisser l'événement « en attente » pour toujours
+            log.exception("analyse IA : erreur imprévue du fournisseur")
             self._fail(eid, cam, AiError("config"), len(images), 0, int((time.monotonic() - t0) * 1000))
             return
         ms = int((time.monotonic() - t0) * 1000)
@@ -476,11 +517,11 @@ class AiManager:
         status = "done" if any(an.labels.values()) else "none"
         if status == "done":
             self.db.execute("UPDATE events SET type = ?, confidence = ?, description = ?, labels = ?, ai_status = ?, ai_model = ?, source = 'ai' WHERE id = ?",
-                            (an.primary, max(1, min(99, an.confidence)), an.description or None, json.dumps(an.labels), "done", self.g.model, eid))
+                            (an.primary, max(1, min(99, an.confidence)), an.description or None, json.dumps(an.labels), "done", self.model_label, eid))
         else:
-            self.db.execute("UPDATE events SET description = ?, labels = ?, ai_status = ?, ai_model = ?, source = 'ai' WHERE id = ?", (an.description or None, json.dumps(an.labels), "none", self.g.model, eid))
+            self.db.execute("UPDATE events SET description = ?, labels = ?, ai_status = ?, ai_model = ?, source = 'ai' WHERE id = ?", (an.description or None, json.dumps(an.labels), "none", self.model_label, eid))
         self._bump(cam, **{("ok" if status == "done" else "none"): 1, "latency_ms": ms})
-        self.db.execute("INSERT INTO ai_log (camera_id, event_id, model, images, outcome, latency_ms, bytes) VALUES (?,?,?,?,?,?,?)", (cam, eid, self.g.model, len(images), status if status == "none" else "ok", ms, sum(len(i) for i in images)))
+        self.db.execute("INSERT INTO ai_log (camera_id, event_id, model, images, outcome, latency_ms, bytes) VALUES (?,?,?,?,?,?,?)", (cam, eid, self.model_label, len(images), status if status == "none" else "ok", ms, (0 if self.g.provider == "local" else sum(len(i) for i in images))))
         self._state("last_ok_at", to_db(datetime.now(timezone.utc)))
         self._state("last_error", None)
         if self.blocked_reason or self.blocked_until:                                   # la liaison fonctionne de nouveau
@@ -500,7 +541,7 @@ class AiManager:
         self._ev(eid, "failed")
         self._bump(cam, failed=1)
         if n_images:
-            self.db.execute("INSERT INTO ai_log (camera_id, event_id, model, images, outcome, latency_ms, bytes) VALUES (?,?,?,?,?,?,?)", (cam, eid, self.g.model, n_images, "failed:" + e.code, ms, n_bytes))
+            self.db.execute("INSERT INTO ai_log (camera_id, event_id, model, images, outcome, latency_ms, bytes) VALUES (?,?,?,?,?,?,?)", (cam, eid, self.model_label, n_images, "failed:" + e.code, ms, n_bytes))
         self._state("last_error", f"{e.code}" + (f" (HTTP {e.status})" if e.status else "") + " · " + datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S"))
         now = self.clock()
         self.consecutive += 1
@@ -511,7 +552,7 @@ class AiManager:
             pause, self.blocked_reason = 1800.0, "credits"
         elif e.code == "rate":
             pause, self.blocked_reason = max(30.0, e.retry_after), "rate"
-        elif e.code in ("request", "config"):
+        elif e.code in ("request", "config", "model"):
             pause, self.blocked_reason = 3600.0, e.code
         elif self.consecutive >= ERRORS_BEFORE_BREAKER:                                   # disjoncteur : pannes répétées (serveur, réseau, délai, réponse illisible)
             pause, self.blocked_reason = min(900.0, 60.0 * 2 ** (self.consecutive - ERRORS_BEFORE_BREAKER)), "breaker"
@@ -520,8 +561,15 @@ class AiManager:
             self._state("blocked_until", to_db(datetime.fromtimestamp(self.blocked_until, timezone.utc)) if pause < 5 * 365 * 86400 else "indéfini")
             self._state("blocked_reason", self.blocked_reason)
 
+    def _local_models(self) -> dict | None:
+        if self.g.provider != "local":
+            return None
+        from . import localai
+        return {k: v["present"] for k, v in localai.model_status(self.models_dir, verify=False).items()}
+
     def status(self) -> dict:
-        return {"enabled": self.g.enabled and bool(self.g.api_key), "model": self.g.model, "queue": self.q.qsize(), "busy": self.busy, "consecutive_errors": self.consecutive,
+        return {"enabled": self.g.enabled and self.g.usable, "provider": self.g.provider, "model": self.model_label, "queue": self.q.qsize(), "busy": self.busy, "consecutive_errors": self.consecutive,
+                "local_models": self._local_models(),
                 "blocked": self.blocked_reason if self.clock() < self.blocked_until else "", "used_today": self.used_today() if self.g.enabled else 0, "quota": self.g.daily_quota}
 
     def purge_log(self, now: datetime) -> None:

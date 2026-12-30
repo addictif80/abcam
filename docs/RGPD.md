@@ -16,7 +16,7 @@
 | Journal d'audit (qui, quoi, quand, adresse IP) | sécurité, preuve des accès | base MariaDB | 365 jours (voir § 6) |
 | Abonnements push (adresse du service de notification du navigateur) | alertes | base MariaDB | jusqu'à désabonnement ou expiration |
 | Empreintes de visages **(facultatif, désactivé par défaut)** | nommer les personnes dans les alertes | base MariaDB, vignettes sur `/mnt/nvr/faces` | personnes anonymes : **7 jours** ; nommées : jusqu'à effacement |
-| Envois à 1min.ai **(facultatif, désactivé par défaut)** | décrire ce qui bouge | voir § 3 | traitement par le tiers : voir ses conditions ; journal local 30 jours |
+| Analyse par IA **(facultative, désactivée par défaut)** | savoir si le mouvement est une personne, un véhicule ou un animal | **modèle local** : sur la machine, rien ne sort ; **1min.ai** : voir § 3 | local : aucune donnée supplémentaire ; 1min.ai : traitement par le tiers (voir ses conditions), journal local 30 jours |
 | Sauvegarde hors site **(facultatif)** | survivre au vol ou à l'incendie | partage SMB que vous choisissez, **chiffrée avant l'envoi** | selon votre politique sur ce partage |
 
 ## 2. Ce qui reste chez vous
@@ -25,7 +25,11 @@ Par défaut **rien ne sort de la machine** : le direct, l'enregistrement, la dé
 Les notifications push passent par le service du navigateur du téléphone (Google, Apple ou Mozilla selon l'appareil) : le **contenu est chiffré** de bout en bout (Web Push) ;
 une image n'est jointe que si vous l'avez demandée, via une adresse signée de courte durée.
 
-## 3. Transfert vers 1min.ai (optionnel)
+## 3. Analyse par IA : modèle local ou transfert vers 1min.ai (optionnel)
+
+**Modèle local (recommandé pour la vie privée)** : un modèle de détection d'objets tourne sur la machine ; **aucune image n'en sort**, il n'y a donc ni transfert, ni sous-traitant, ni journal d'envois (voir [IA_LOCALE.md](IA_LOCALE.md)). Tout ce qui suit concerne le service tiers 1min.ai.
+
+### Service tiers 1min.ai
 
 À activer **caméra par caméra**, avec une case d'acceptation de l'avertissement ; réglage global réservé au super-administrateur.
 

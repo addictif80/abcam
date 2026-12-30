@@ -1,4 +1,6 @@
-# Phase 5 — Analyse par IA (1min.ai)
+# Phase 5 — Analyse par IA (1min.ai, ou modèle local)
+
+> **Mise à jour : l'IA peut aussi tourner localement** (YOLOX, aucune image envoyée) : voir [IA_LOCALE.md](IA_LOCALE.md). Le reste de ce document décrit le fournisseur tiers 1min.ai.
 
 > État : code et tests écrits ; **jamais exécuté contre le vrai 1min.ai** (`api.1min.ai` est inaccessible depuis l'environnement de développement). Tout ce qui touche au vrai service est dans « À tester chez vous ».
 

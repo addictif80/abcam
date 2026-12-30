@@ -191,6 +191,6 @@ it('notification : « rien de reconnu » n\'est supprimé que si l\'administrate
     $mk = fn () => DB::table('events')->find(DB::table('events')->insertGetId(['camera_id' => $this->cam->id, 'started_at' => now('UTC')->format('Y-m-d H:i:s'), 'type' => 'motion', 'source' => 'ai', 'ai_status' => 'none', 'description' => 'Feuilles.']));
     expect($n->handle($mk()))->toBe(1);                                                                                                       // par défaut : toujours notifié
     DB::table('notification_state')->delete();
-    $this->cam->forceFill(['ai' => ['enabled' => true, 'images' => 2, 'min_interval_s' => 30, 'suppress_none' => true]])->save();
+    $this->cam->forceFill(['ai' => ['enabled' => true, 'images' => 2, 'min_interval_s' => 30, 'suppress_none' => true, 'ack_at' => '2026-12-27T10:00:00Z', 'ack_by' => 'secours']])->save();      // envoi à un tiers reconnu pour cette caméra
     expect($n->handle($mk()))->toBe(0);
 });

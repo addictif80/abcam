@@ -33,7 +33,7 @@ beforeEach(function () {
     }
     DB::table('push_subscriptions')->insert(['user_id' => $this->alice->id, 'endpoint_hash' => hash('sha256', 'a'), 'endpoint' => 'https://fcm.googleapis.com/x1', 'p256dh' => str_repeat('a', 87), 'auth' => 'x', 'label' => 'Chrome']);
     $this->as = fn ($u) => test()->actingAs($u)->withSession(['auth.at' => now()->timestamp, 'auth.fresh_at' => now()->timestamp]);
-    $this->setAi = fn (array $o, ?Camera $c = null) => ($c ?? $this->cam)->forceFill(['ai' => $o + ['enabled' => true, 'images' => 2, 'min_interval_s' => 30]])->save();
+    $this->setAi = fn (array $o, ?Camera $c = null) => ($c ?? $this->cam)->forceFill(['ai' => $o + ['enabled' => true, 'images' => 2, 'min_interval_s' => 30, 'ack_at' => '2026-12-27T10:00:00Z', 'ack_by' => 'secours']])->save();
     $this->ev = fn (string $status, ?CarbonImmutable $at = null, array $x = [], ?Camera $c = null) => DB::table('events')->insertGetId(['camera_id' => ($c ?? $this->cam)->id, 'started_at' => ($at ?? CarbonImmutable::now('UTC'))->format('Y-m-d H:i:s'),
         'type' => 'motion', 'confidence' => 50, 'source' => 'motion', 'locked' => 0, 'ai_status' => $status] + $x);
     $this->judged = function (int $none, int $done, ?Camera $c = null, int $daysAgo = 1) {

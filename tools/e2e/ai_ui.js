@@ -88,7 +88,10 @@ function decrypt(bodyB64, ua, auth) {
   const chat = provider().filter((r) => r.path === '/api/chat-with-ai').pop();
   ok(chat && chat.type === 'UNIFY_CHAT_WITH_AI' && chat.images.length === up.length && !!chat.prompt.includes('reconnaissance faciale'), 'requête de chat : bon type, images jointes par clé, consigne anti-reconnaissance faciale');
 
-  ok(await waitPushes(1, 60000), 'notification envoyée');
+  const pushed = await waitPushes(1, 60000);
+  if (!pushed) try { console.log('--- failed_jobs ---\n' + execFileSync(process.env.NVR_PY, ['-c', `import sqlite3; c = sqlite3.connect("${W}/db.sqlite"); [print(r[0][:700]) for r in c.execute("select exception from failed_jobs order by id desc limit 1")]`]).toString()); } catch (e) { console.log('failed_jobs illisible'); }
+  if (!pushed) for (const f of ['queue.log', 'notifier.log']) console.log('--- ' + f + ' ---\n' + (fs.existsSync(`${W}/${f}`) ? fs.readFileSync(`${W}/${f}`, 'utf8').slice(-1500) : '(absent)'));       // diagnostic : pourquoi rien n'est parti
+  ok(pushed, 'notification envoyée');
   const m1 = decrypt(pushes()[0].body_b64, ua, auth);
   ok(/^Personne détectée/.test(m1.body) || /Personne/.test(m1.body), 'notification : type reconnu (« ' + m1.body.replace(/\n/g, ' / ') + ' »)');
   ok(/Une personne passe devant le portail\./.test(m1.body), 'notification : description de l\'IA incluse');

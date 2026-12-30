@@ -144,7 +144,7 @@ class Service:
         self.ring = Ring(cfg.ring_dir, cfg.rtsp_port) if self.db else None
         self.events = EventManager(self.db, cfg.storage_root, cfg.require_mount, self._grab_frame, self.ring, cfg.segment_s) if self.db else None
         self.motion = MotionManager(self.events, cfg.rtsp_port, self.last_ptz) if self.events else None
-        self.ai = aimod.AiManager(self.db, self._grab_frame, ffmpeg=shutil.which("ffmpeg") or "ffmpeg") if self.db else None
+        self.ai = aimod.AiManager(self.db, self._grab_frame, ffmpeg=shutil.which("ffmpeg") or "ffmpeg", models_dir=os.environ.get("NVR_FACE_MODELS", "/opt/nvr/models")) if self.db else None
         if self.ai:
             self.events.ai = self.ai
         if self.faces and self.events:
@@ -443,6 +443,8 @@ class Service:
     def ai_test(self, body: dict):
         """Test de connexion du fournisseur d'IA avec les valeurs saisies (clé, modèle) : requête texte minimale, aucune image."""
         g = aimod.parse_global({**(body or {}), "enabled": True}, self.cfg.ai_base_url, self.cfg.ai_verify_tls)
+        if g.provider == "local":
+            return self.ai_test_local(g)
         if not g.api_key:
             return 400, {"error": "config"}
         t0 = time.monotonic()
@@ -451,6 +453,21 @@ class Service:
         except aimod.AiError as e:
             return 200, {"ok": False, "code": e.code, "status": e.status}
         return 200, {"ok": True, "latency_ms": int((time.monotonic() - t0) * 1000), "model": g.model, "credit_used": r.credit_used, "credit_limit": r.credit_limit}
+
+    def ai_test_local(self, g):
+        """Test du modèle LOCAL : fichier présent, somme de contrôle exacte, réseau chargé, une analyse d'essai. Rien ne sort de la machine."""
+        from . import localai
+        models = os.environ.get("NVR_FACE_MODELS", "/opt/nvr/models")
+        st = localai.model_status(models, verify=False).get(g.local_model, {})
+        if not st.get("present"):
+            return 200, {"ok": False, "code": "model", "reason": "absent"}
+        t0 = time.monotonic()
+        try:
+            prov = localai.LocalProvider(models, g.local_model, g.local_conf)
+            r = prov.test()
+        except aimod.AiError as e:
+            return 200, {"ok": False, "code": e.code, "reason": "altéré ou illisible"}
+        return 200, {"ok": True, "latency_ms": int(json.loads(r.text).get("ms", 0)), "load_ms": int((time.monotonic() - t0) * 1000), "model": prov.label}
 
     def timeline_frame(self, body: dict):
         """Image d'un enregistrement à un instant donné (survol de la chronologie, instantané) : renvoie le chemin relatif d'un fichier en cache."""
