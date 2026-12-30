@@ -428,6 +428,9 @@ def test_alertes_pour_les_administrateurs(env):
     assert any("vérification de la copie en échec (2 absent(s))" in x for x in a) and any("essai de restauration en échec" in x for x in a)
     env.rep._state("enabled_since", str(t[0] - 40 * 3600))
     assert any("aucune exportation de la base envoyée depuis" in x for x in env.rep.alerts())
+    assert not any("illisible" in x for x in env.rep.alerts())
+    env.db.execute("INSERT INTO offsite_files (root, path, kind, prio, state, attempts, queued_at, last_error) VALUES ('dump','nvr-20261230.sql','dump',2,'failed',5,?,'local')", (now,))
+    assert any("1 export(s) de la base illisible(s) par nvr-core" in x and "setgid" in x for x in env.rep.alerts())          # la vraie cause est nommée
     env.rep.blocked = True
     assert any("identifiants refusés" in x for x in env.rep.alerts())
     assert env.rep.status()["alerts"] and len(env.rep.status()["alerts"]) >= 5

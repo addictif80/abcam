@@ -55,7 +55,10 @@ install -d -m 0750 -o nvr-web -g nvr-web /var/lib/nvr/pending /var/lib/nvr/setup
 install -d -m 0750 -o nvr-core -g nvr-stream /var/lib/nvr/go2rtc
 chgrp nvr-web /var/lib/nvr; chmod 0751 /var/lib/nvr
 # Exports nocturnes (base, configuration) : déposés par nvr-dump, lus puis chiffrés et envoyés hors site par nvr-core. Droits du groupe nvr-core en lecture seule ; on n'en garde que 3.
-install -d -m 0750 -o nvr-dump -g nvr-core /var/lib/nvr/dumps
+# Le bit « setgid » (2750) est ESSENTIEL : les fichiers déposés par nvr-dump prennent alors le groupe du dossier (nvr-core) et nvr-core peut les lire pour les envoyer hors site.
+# Sans lui, ils prennent le groupe de nvr-dump et restent illisibles par nvr-core : « aucune exportation de la base envoyée ».
+install -d -m 2750 -o nvr-dump -g nvr-core /var/lib/nvr/dumps
+find /var/lib/nvr/dumps -maxdepth 1 -type f ! -group nvr-core -exec chgrp nvr-core {} + 2>/dev/null || true       # exports déjà déposés avant la correction
 # Mises à jour : l'état est écrit par le service ROOT nvr-update (lisible par le panneau, jamais de secret) ; le panneau ne fait que déposer une demande dans update-req (surveillée par systemd).
 install -d -m 0750 -o root -g nvr-web /var/lib/nvr/update
 install -d -m 0700 -o nvr-web -g nvr-web /var/lib/nvr/update-req

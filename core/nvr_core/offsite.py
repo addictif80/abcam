@@ -234,6 +234,9 @@ class Replicator:
             ig = None
         if ig and ig.get("ok") is False:
             out.append("INTÉGRITÉ : " + ("chaîne rompue" if not ig.get("chain_ok") else "ancre hors site absente de la chaîne" if not ig.get("anchor_ok") else f"{ig.get('mismatched_n', 0)} fichier(s) modifié(s), {ig.get('missing_n', 0)} disparu(s)"))
+        unreadable = self.db.one("SELECT COUNT(*) AS n FROM offsite_files WHERE root = 'dump' AND state IN ('pending', 'failed') AND last_error = 'local'")
+        if unreadable and unreadable["n"]:
+            out.append(f"{unreadable['n']} export(s) de la base illisible(s) par nvr-core : droits du dossier /var/lib/nvr/dumps (groupe nvr-core et bit setgid ; voir docs/SAUVEGARDE.md)")
         last = self._last_dump_at()
         since = self._get("enabled_since")
         ref = _ts(last) if last else (float(since) if since else None)

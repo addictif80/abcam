@@ -72,3 +72,20 @@ La base exportée chaque nuit contient les empreintes de visages (données biom�
 verrouillage, vérification, essai de restauration, restauration complète, alertes, parcours complet dans un vrai navigateur.
 **À tester par vous** : sur votre ZimaOS (compatibilité SMB du serveur, droits du compte, débit réel via Tailscale), une restauration complète depuis une autre machine, et le rattrapage sur
 vos vraies données.
+
+## Dépannage : « aucune exportation de la base envoyée depuis … »
+
+L'export de la base est fait chaque nuit par `nvr-dump`, puis lu et envoyé par `nvr-core`. Si l'alerte persiste alors que `systemctl status nvr-dump.service` montre un succès et que
+`/var/lib/nvr/dumps` contient des fichiers, c'est presque toujours une affaire de **droits** : `nvr-core` ne peut pas lire les fichiers.
+
+```bash
+ls -la /var/lib/nvr/dumps                                 # le dossier doit être « drwxr-s--- nvr-dump nvr-core » (le « s » = bit setgid) et les fichiers du groupe nvr-core
+sudo -u nvr-core head -c 20 /var/lib/nvr/dumps/nvr-*.sql >/dev/null && echo lisible || echo ILLISIBLE
+```
+Correction immédiate (puis `./install.sh` la rend définitive) :
+```bash
+chmod 2750 /var/lib/nvr/dumps
+chgrp nvr-core /var/lib/nvr/dumps/*
+```
+Les fichiers en échec sont repris tout seuls ; sinon, le bouton **« Relancer les échecs »** de **Administration → Sauvegarde**. Depuis la version qui suit cette correction, l'écran le dit explicitement
+(« export(s) de la base illisible(s) par nvr-core »).

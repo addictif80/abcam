@@ -60,7 +60,7 @@ def run(dump_dir: str, etc: str = "/etc/nvr", keep: int = KEEP, now: datetime | 
             make(tmp)
             if tmp.stat().st_size == 0:
                 raise DumpError(f"{name} vide")
-            os.chmod(tmp, 0o640)
+            os.chmod(tmp, 0o640)            # lisible par le GROUPE du dossier (nvr-core) : le dossier est en setgid (2750), voir install.sh
             os.replace(tmp, final)
             out[kind] = name
         except BaseException:
