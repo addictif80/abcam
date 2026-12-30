@@ -80,7 +80,7 @@ L'export de la base est fait chaque nuit par `nvr-dump`, puis lu et envoyé par 
 
 ```bash
 ls -la /var/lib/nvr/dumps                                 # le dossier doit être « drwxr-s--- nvr-dump nvr-core » (le « s » = bit setgid) et les fichiers du groupe nvr-core
-sudo -u nvr-core head -c 20 /var/lib/nvr/dumps/nvr-*.sql >/dev/null && echo lisible || echo ILLISIBLE
+runuser -u nvr-core -- head -c 20 /var/lib/nvr/dumps/nvr-*.sql >/dev/null && echo lisible || echo ILLISIBLE
 ```
 Correction immédiate (puis `./install.sh` la rend définitive) :
 ```bash
