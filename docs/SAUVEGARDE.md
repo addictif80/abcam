@@ -87,5 +87,5 @@ Correction immédiate (puis `./install.sh` la rend définitive) :
 chmod 2750 /var/lib/nvr/dumps
 chgrp nvr-core /var/lib/nvr/dumps/*
 ```
-Les fichiers en échec sont repris tout seuls ; sinon, le bouton **« Relancer les échecs »** de **Administration → Sauvegarde**. Depuis la version qui suit cette correction, l'écran le dit explicitement
+Les fichiers en échec sont repris tout seuls ; sinon, le bouton **« Relancer les envois en échec »** de **Administration → Sauvegarde**. Depuis la version qui suit cette correction, l'écran le dit explicitement
 (« export(s) de la base illisible(s) par nvr-core »).
