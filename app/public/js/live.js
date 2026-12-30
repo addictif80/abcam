@@ -48,6 +48,13 @@
 
   function stopGrid() { players.forEach((p) => p.stop()); players = []; }
 
+  // ---- son : coupé par défaut ; un seul à la fois dans la grille ; le bouton n'apparaît que si la caméra a du son -----------------------------------------------
+  const icon = (name) => { const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); s.setAttribute('class', 'ic'); const u = document.createElementNS('http://www.w3.org/2000/svg', 'use'); u.setAttribute('href', '#i-' + name); s.append(u); return s; };
+  const paintSnd = (btn, on, who) => { btn.setAttribute('aria-pressed', on ? 'true' : 'false'); btn.setAttribute('aria-label', (on ? 'Couper le son' : 'Activer le son') + (who ? ' de ' + who : '')); btn.replaceChildren(icon(on ? 'sound' : 'mute')); };
+  function soundTo(camId) {                                                       // appelé par un clic : active le son de cette caméra, coupe toutes les autres (camId = null : tout couper)
+    players.forEach((q) => { const on = q.camId === camId; q.setMuted(!on); paintSnd(q.sndBtn, on, q.camName); });
+  }
+
   function render() {
     stopGrid();
     const grid = $('grid'); grid.replaceChildren();
@@ -60,7 +67,9 @@
       const st = document.createElement('span'); st.className = 'badge'; badge(st, 'connecting');
       const lbl = document.createElement('div'); lbl.className = 'lbl'; lbl.append(name, st);
       const tile = document.createElement('div'); tile.className = 'tile' + (editing ? ' editing' : ''); tile.dataset.id = id; tile.setAttribute('role', 'listitem');
-      tile.append(v, lbl);
+      const snd = document.createElement('button'); snd.type = 'button'; snd.className = 'snd'; snd.hidden = true; paintSnd(snd, false, cam.name);
+      snd.addEventListener('click', (e) => { e.stopPropagation(); const on = snd.getAttribute('aria-pressed') !== 'true'; soundTo(on ? id : null); });
+      tile.append(v, lbl, snd);
       tile.addEventListener('click', () => onTile(id));
       if (editing) {
         tile.draggable = true;
@@ -73,6 +82,7 @@
       // Flux secondaire en grille ; principal si une seule case ou si la case est grande.
       const kind = (size === 1 || tile.clientWidth >= 900) ? 'main' : 'sub';
       const p = new window.NvrPlayer.LivePlayer(v, id, kind, (s, d) => badge(st, s, d));
+      p.camId = id; p.camName = cam.name; p.sndBtn = snd; p.onAudio = (a) => { snd.hidden = !a; };
       players.push(p); if (!document.hidden && $('full').hidden) p.start();
     });
     $('page').textContent = 'Page ' + (page + 1) + ' / ' + pages;
@@ -271,7 +281,9 @@
     fullId = id;
     stopGrid(); $('full').hidden = false; $('fulltitle').textContent = byId.get(id).name;
     const v = $('fullvideo'); const st = $('fullstate'); badge(st, 'connecting');
-    fullPlayer = new window.NvrPlayer.LivePlayer(v, id, 'main', (s, d) => badge(st, s, d)); fullPlayer.start();
+    fullPlayer = new window.NvrPlayer.LivePlayer(v, id, 'main', (s, d) => badge(st, s, d));
+    v.muted = true; paintSnd($('fullsnd'), false, byId.get(id).name); $('fullsnd').hidden = true; fullPlayer.onAudio = (a) => { $('fullsnd').hidden = !a; };
+    fullPlayer.start();
     if ($('full').requestFullscreen) $('full').requestFullscreen().catch(() => {});
     // Téléphone en paysage : l'image d'abord, commandes repliées (bouton « Commandes » pour les afficher)
     if (window.matchMedia('(orientation: landscape) and (max-height: 520px)').matches) $('ptz').classList.add('collapsed');
@@ -283,11 +295,13 @@
     lightCam = null; $('lightbox').hidden = true; clearTimeout(lightTimer); clearTimeout(sirenTimer);
     ptzEnd(); ptzCam = null; $('ptz').hidden = true; $('ptztoggle').hidden = true; $('ptz').classList.remove('collapsed');
     if (fullPlayer) { fullPlayer.stop(); fullPlayer = null; }
+    $('fullsnd').hidden = true;
     $('full').hidden = true;
     if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
     render();
   }
   $('fullclose').addEventListener('click', closeFull);
+  $('fullsnd').addEventListener('click', () => { if (!fullPlayer) return; const on = $('fullsnd').getAttribute('aria-pressed') !== 'true'; fullPlayer.setMuted(!on); paintSnd($('fullsnd'), on, byId.get(fullId) && byId.get(fullId).name); });
   if ($('diag')) $('diag').addEventListener('click', () => { const b = $('diagbox'); b.hidden = !b.hidden; if (!b.hidden) { b.textContent = diagText(); b.dataset.t = setInterval(() => { if (b.hidden) clearInterval(b.dataset.t); else b.textContent = diagText(); }, 2000); } });
   // Battement d'usage (statistiques de visionnage) : une fois par minute, les caméras réellement affichées, onglet visible seulement.
   const ping = () => {

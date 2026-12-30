@@ -56,7 +56,7 @@
                 </details>
             </div>
         </div>
-        <div class="fullbar"><span id="fulltitle"></span><span id="fullstate" class="badge"></span><button id="ptztoggle" class="sec sm" type="button" hidden>Commandes</button><button id="fullclose" class="sec sm" type="button">Fermer</button></div>
+        <div class="fullbar"><span id="fulltitle"></span><span id="fullstate" class="badge"></span><button id="fullsnd" class="sec sm" type="button" hidden aria-pressed="false" aria-label="Activer le son" title="Son de la caméra (coupé par défaut)"><svg class="ic"><use href="#i-mute"/></svg></button><button id="ptztoggle" class="sec sm" type="button" hidden>Commandes</button><button id="fullclose" class="sec sm" type="button">Fermer</button></div>
     </div>
     @endif
 </div>

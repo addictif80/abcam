@@ -15,20 +15,29 @@ log = logging.getLogger("nvr.ring")
 SEG = 2
 
 
+def audio_args(audio: bool) -> list[str]:
+    """Son du tampon : coupé par défaut ; si la caméra enregistre le son, PCM A-law → AAC (comme l'enregistrement continu). « ? » : pas d'erreur si la caméra n'a pas de son."""
+    return ["-map", "0:a:0?", "-c:a", "aac", "-b:a", "64k", "-ar", "16000", "-ac", "1"] if audio else ["-an"]
+
+
 class Ring:
     def __init__(self, base: str, rtsp_port: int, keep_s: int = 150, ffmpeg: str | None = None):
         self.base, self.rtsp_port, self.keep_s = Path(base), rtsp_port, keep_s
         self.ffmpeg = ffmpeg or shutil.which("ffmpeg") or "ffmpeg"
         self.procs: dict[int, "_RingProc"] = {}
+        self.audio: dict[int, bool] = {}              # caméra -> le son est conservé dans le tampon (réglage « enregistrer le son » de la caméra)
         self.lock = threading.Lock()
 
-    def apply(self, cams: set[int]) -> None:
+    def apply(self, cams) -> None:
+        """`cams` : ensemble de caméras, ou dictionnaire caméra -> son conservé (True / False). Un changement du réglage du son relance le tampon de cette caméra."""
+        want = {c: False for c in cams} if not isinstance(cams, dict) else {c: bool(a) for c, a in cams.items()}
         with self.lock:
-            for cid in [c for c in self.procs if c not in cams]:
+            for cid in [c for c in self.procs if c not in want or self.audio.get(c) != want[c]]:
                 self.procs.pop(cid).stop()
-            for cid in cams:
+            self.audio = dict(want)
+            for cid in want:
                 if cid not in self.procs:
-                    self.procs[cid] = _RingProc(self, cid)
+                    self.procs[cid] = _RingProc(self, cid, want[cid])
                     self.procs[cid].start()
 
     def files(self, cam: int, w0: datetime, w1: datetime) -> list[tuple[datetime, datetime, str]]:
@@ -63,9 +72,9 @@ class Ring:
 
 
 class _RingProc(threading.Thread):
-    def __init__(self, ring: Ring, cam: int):
+    def __init__(self, ring: Ring, cam: int, audio: bool = False):
         super().__init__(daemon=True, name=f"ring-cam{cam}")
-        self.ring, self.cam = ring, cam
+        self.ring, self.cam, self.audio = ring, cam, audio
         self._stop_evt = threading.Event()
         self.proc: subprocess.Popen | None = None
 
@@ -81,7 +90,7 @@ class _RingProc(threading.Thread):
         while not self._stop_evt.is_set():
             d.mkdir(parents=True, exist_ok=True)
             cmd = [self.ring.ffmpeg, "-hide_banner", "-loglevel", "error", "-nostdin", "-rtsp_transport", "tcp", "-fflags", "+genpts",
-                   "-i", f"rtsp://127.0.0.1:{self.ring.rtsp_port}/cam{self.cam}_main", "-map", "0:v:0", "-c:v", "copy", "-an",
+                   "-i", f"rtsp://127.0.0.1:{self.ring.rtsp_port}/cam{self.cam}_main", "-map", "0:v:0", "-c:v", "copy", *audio_args(self.audio),
                    "-f", "segment", "-segment_time", str(SEG), "-segment_atclocktime", "1", "-reset_timestamps", "1", "-strftime", "1",
                    "-segment_format", "mp4", "-segment_format_options", "movflags=+frag_keyframe+empty_moov+default_base_moof", str(d / "%Y%m%dT%H%M%SZ.mp4")]
             t0 = time.monotonic()

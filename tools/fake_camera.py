@@ -21,10 +21,14 @@ def main() -> int:
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--scene-main")      # vidéos préparées (tools/make_scene.py) lues en boucle, au lieu du motif de test
     ap.add_argument("--scene-sub")
+    ap.add_argument("--audio", action="store_true", help="ajoute un son (sinus 440 Hz, PCM A-law 8 kHz comme une Tapo) aux scènes préparées, qui n'en ont pas")
     ap.add_argument("--workdir", required=True)
     a = ap.parse_args()
     os.makedirs(a.workdir, exist_ok=True)
     loop = "exec:ffmpeg -hide_banner -loglevel error -re -stream_loop -1 -i {path} -c copy -an -f rtsp {{output}}"
+    if a.audio:                                  # vidéo de la scène recopiée + son synthétique : la caméra a un micro
+        loop = ("exec:ffmpeg -hide_banner -loglevel error -re -stream_loop -1 -i {path} -re -f lavfi -i sine=frequency=440 -map 0:v -map 1:a "
+                "-c:v copy -c:a pcm_alaw -ar 8000 -ac 1 -f rtsp {{output}}")
     s1 = loop.format(path=a.scene_main) if a.scene_main else FF.format(size="1280x720", fps=15)
     s2 = loop.format(path=a.scene_sub) if a.scene_sub else FF.format(size="640x360", fps=10)
     cfg = textwrap.dedent(f"""\

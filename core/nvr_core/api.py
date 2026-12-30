@@ -333,8 +333,8 @@ class Service:
             parsed = parse_cfg(rec)
             self.events.configure(cid, cfg, parsed.pre_s, parsed.post_s)
         # Tampon glissant : seulement pour les caméras surveillées qui n'enregistrent PAS en continu (sinon les segments suffisent)
-        ring = {cid for cid, g in cfgs.items() if g.enabled and self.rec.effective_mode(cid) != "continuous"}
-        self.ring.apply(ring)
+        ring = {cid: bool(parse_cfg(self.cams[cid].get("record") or {}).audio) for cid, g in cfgs.items() if g.enabled and self.rec.effective_mode(cid) != "continuous"}
+        self.ring.apply(ring)                                          # caméra -> le son est-il gardé dans le tampon ?
         self.motion.apply(cfgs)
         self.cam_regions = {cid: (list(g.zones), list(g.masks)) for cid, g in cfgs.items()}
         if self.ai:

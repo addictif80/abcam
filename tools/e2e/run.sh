@@ -37,7 +37,7 @@ if [ "${E2E_SEED:-0}" = "1" ]; then php "$R/tools/e2e/seed_stats.php"; fi
 if [ -n "${E2E_FACE_IMAGE:-}" ]; then   # scène avec UN visage (image fournie par l'essai, jamais dans le dépôt) ; un carré blanc qui va et vient en bas pendant 4 s sur 12 = mouvement (donc un événement par boucle) sans toucher au visage
   for k in main:1280:720 sub:640:360; do IFS=: read -r kn kw kh <<< "$k"; ffmpeg -hide_banner -loglevel error -y -loop 1 -framerate 10 -t 12 -i "$E2E_FACE_IMAGE" -filter_complex "[0:v]scale=-2:$kh,pad=$kw:$kh:(ow-iw)/2:0:black[bg];color=c=white:s=$((kh/6))x$((kh/6)):r=10[b];[bg][b]overlay=x='(W-w)*abs(sin(t))':y=H-h-4:shortest=1:enable='lt(t,4)',format=yuv420p" -c:v libx264 -preset ultrafast -g 10 "$W/scene_$kn.mp4"; done
 else python3 "$R/tools/make_scene.py" "$W/scene_main.mp4" "$W/scene_sub.mp4"; fi
-"$R/tools/fake_camera.py" --go2rtc "$NVR_GO2RTC_BIN" --host 0.0.0.0 --port 554 --workdir "$W/cam" --scene-main "$W/scene_main.mp4" --scene-sub "$W/scene_sub.mp4" >/dev/null 2>&1 &
+"$R/tools/fake_camera.py" --go2rtc "$NVR_GO2RTC_BIN" --host 0.0.0.0 --port 554 --workdir "$W/cam" --scene-main "$W/scene_main.mp4" --scene-sub "$W/scene_sub.mp4" ${E2E_AUDIO:+--audio} >/dev/null 2>&1 &
 python3 "$R/tools/e2e/fake_onvif.py" 0.0.0.0 2020 "$W/onvif_state.json" >/dev/null 2>&1 &
 "$NVR_PY" - <<PY > "$W/g.json"
 import sys; sys.path.insert(0, "$R/core")

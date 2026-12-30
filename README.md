@@ -36,7 +36,7 @@ Variables utiles : `NVR_REQUIRE_MOUNT=0` (un seul disque, `/mnt/nvr` n'est qu'un
 | Diagnostic d'une caméra | `/opt/nvr/venv/bin/python -m nvr_core.diag <IP> [--move] [--light]` (le mot de passe est demandé, jamais affiché) |
 | Purger l'enregistré | **Caméras → Stockage** (purge ciblée ou totale) ; automatique : rétention 7 jours (réglable) |
 | Sauvegarde hors site, restauration | `docs/SAUVEGARDE.md` |
-| Visages, invitations, écrans sans connexion, IA (locale ou 1min.ai), lumière | `docs/VISAGES.md`, `docs/INVITATIONS.md`, `docs/IA_LOCALE.md`, `docs/PHASE5.md`, `docs/LUMIERE.md` |
+| Son (direct, relecture), visages, invitations, écrans sans connexion, IA (locale ou 1min.ai), lumière | `docs/SON.md`, `docs/VISAGES.md`, `docs/INVITATIONS.md`, `docs/IA_LOCALE.md`, `docs/PHASE5.md`, `docs/LUMIERE.md` |
 | Désinstaller | `./uninstall.sh --dry-run` puis `./uninstall.sh` (conserve les données) ; options `--delete-*` avec confirmation écrite |
 
 ## Documentation

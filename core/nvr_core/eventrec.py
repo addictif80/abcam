@@ -79,7 +79,7 @@ class EventRecorder:
             if dest.stat().st_size == 0:
                 dest.unlink(missing_ok=True)
                 return
-            self.db.execute("INSERT INTO segments (camera_id, start_at, end_at, path, size, has_audio, locked) VALUES (?,?,?,?,?,0,0)",
-                            (cam, to_db(s), to_db(e), rel, dest.stat().st_size))
+            self.db.execute("INSERT INTO segments (camera_id, start_at, end_at, path, size, has_audio, locked) VALUES (?,?,?,?,?,?,0)",
+                            (cam, to_db(s), to_db(e), rel, dest.stat().st_size, 1 if getattr(self.ring, "audio", {}).get(cam) else 0))
             integrity.record("segment", rel)
             self.stats["segments"] += 1

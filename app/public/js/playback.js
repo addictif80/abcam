@@ -49,16 +49,32 @@
     const a = mk(), b = mk(); b.hidden = true;
     const label = document.createElement('span'); label.className = 'lanelabel'; label.textContent = c.name;
     const m = document.createElement('div'); m.className = 'lanemsg';
-    el.append(a, b, label, m);
-    const l = { id: c.id, name: c.name, el, active: a, idle: b, msgEl: m, segs: [], events: [], marks: [], activeSeg: null, preloaded: null, seq: 0, loading: false };
+    const snd = document.createElement('button'); snd.type = 'button'; snd.className = 'snd'; snd.hidden = true; snd.dataset.sound = c.id;
+    el.append(a, b, label, m, snd);
+    const l = { id: c.id, name: c.name, el, active: a, idle: b, msgEl: m, snd, segs: [], events: [], marks: [], activeSeg: null, preloaded: null, seq: 0, loading: false };
+    snd.addEventListener('click', () => { soundLane = soundLane === c.id ? null : c.id; applySound(); });
     if ('requestVideoFrameCallback' in HTMLVideoElement.prototype) {      // durée réelle d'une image (avance image par image)
       [a, b].forEach((v) => { let last = null; const cb = (now, meta) => { if (last !== null && meta.mediaTime > last && meta.mediaTime - last < 0.5) frameDt = meta.mediaTime - last; last = meta.mediaTime; v.requestVideoFrameCallback(cb); }; v.requestVideoFrameCallback(cb); });
     }
     return l;
   }
+  // ---- son : coupé par défaut ; une seule voie à la fois ; le bouton n'apparaît que si le segment affiché a été enregistré avec du son ----------------------------------
+  let soundLane = null;
+  const svgIcon = (name) => { const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); s.setAttribute('class', 'ic'); const u = document.createElementNS('http://www.w3.org/2000/svg', 'use'); u.setAttribute('href', '#i-' + name); s.append(u); return s; };
+  function applySound() {
+    lanes.forEach((l) => {
+      const has = !!(l.activeSeg && l.activeSeg.audio), on = soundLane === l.id && has;
+      l.active.muted = !on; l.idle.muted = !(soundLane === l.id);                                    // la voie qui a le son garde le son d'un segment à l'autre
+      l.snd.hidden = !has && soundLane !== l.id;
+      if (l.snd.dataset.on !== String(on)) { l.snd.dataset.on = String(on); l.snd.setAttribute('aria-pressed', on ? 'true' : 'false'); l.snd.setAttribute('aria-label', (on ? 'Couper le son de ' : 'Activer le son de ') + l.name); l.snd.replaceChildren(svgIcon(on ? 'sound' : 'mute')); }
+    });
+  }
+  setInterval(applySound, 400);
+
   function setLanes(ids) {
     const old = new Map(lanes.map((l) => [l.id, l]));
     lanes = ids.map((id) => old.get(id) || makeLane(CAMS.find((c) => c.id === id)));
+    if (soundLane !== null && !ids.includes(soundLane)) soundLane = null;
     old.forEach((l, id) => { if (!ids.includes(id)) { l.active.pause(); l.idle.pause(); l.active.removeAttribute('src'); l.idle.removeAttribute('src'); l.el.remove(); } });
     $('pbgrid').replaceChildren(...lanes.map((l) => l.el));
     renderChips(); draw();
@@ -86,7 +102,7 @@
     await Promise.all(lanes.map(async (l) => {
       const r = await getJson('/rec/' + l.id + '/range?from=' + encodeURIComponent(iso(f)) + '&to=' + encodeURIComponent(iso(t)));
       if (seq !== fetchSeq || !r) return;
-      l.segs = r.segments.map((s) => ({ id: s.id, start: Date.parse(s.start), end: Date.parse(s.end), locked: s.locked }));
+      l.segs = r.segments.map((s) => ({ id: s.id, start: Date.parse(s.start), end: Date.parse(s.end), locked: s.locked, audio: !!s.audio }));
       l.events = r.events.map((e) => ({ id: e.id, cam: l.id, start: Date.parse(e.start), end: Date.parse(e.end), type: e.type, confidence: e.confidence, locked: e.locked, thumb: e.has_thumb, bbox: e.bbox }));
       l.marks = r.bookmarks.map((m) => ({ id: m.id, at: Date.parse(m.at), label: m.label, mine: m.mine }));
       if (l === lanes[0]) { canExport = r.can_export; $('actions').hidden = !canExport; }

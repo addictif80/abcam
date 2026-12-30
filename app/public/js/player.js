@@ -34,7 +34,13 @@
     constructor(video, camId, kind, onState) {
       this.video = video; this.src = 'cam' + camId + '_' + kind; this.onState = onState || (() => {});
       this.stopped = true; this.attempt = 0; this.mode = null;
+      this.audio = false; this.onAudio = null;       // le flux a-t-il du son ? (bouton haut-parleur) ; rappel(a_du_son)
     }
+
+    /** Le son est coupé par défaut (les navigateurs l'exigent) : `setMuted(false)` doit venir d'un geste de l'utilisateur (clic). */
+    setMuted(m) { this.video.muted = !!m; if (!m) this.video.play().catch(() => {}); }
+
+    _setAudio(a) { a = !!a; if (a !== this.audio) { this.audio = a; if (this.onAudio) { try { this.onAudio(a); } catch (e) { /* l'interface ne doit pas gêner le flux */ } } } }
 
     start() { this.stopped = false; this.attempt = 0; this._connect(); }
 
@@ -48,6 +54,7 @@
       if (this.ws) { this.ws.onopen = this.ws.onmessage = this.ws.onclose = this.ws.onerror = null; try { this.ws.close(); } catch (e) { /* déjà fermé */ } this.ws = null; }
       if (this.pc) { this.pc.ontrack = this.pc.onicecandidate = this.pc.onconnectionstatechange = null; try { this.pc.close(); } catch (e) { /* idem */ } this.pc = null; }
       this.ms = null; this.sb = null; this.queue = [];
+      this._setAudio(false);
     }
 
     _connect() {
@@ -110,7 +117,12 @@
       this._rtcTimer = setTimeout(() => failRtc('pas de réponse du serveur en ' + SIGNAL_TIMEOUT_MS / 1000 + ' s', false), SIGNAL_TIMEOUT_MS);
       if (!http) this._wsTimer = setTimeout(() => { if (!wsOpened) failRtc('WebSocket non ouverte en ' + WS_OPEN_TIMEOUT_MS / 1000 + ' s', false); }, WS_OPEN_TIMEOUT_MS);
       pc.addTransceiver('video', { direction: 'recvonly' });
-      pc.ontrack = (e) => { this.video.srcObject = e.streams[0]; this.video.play().catch(() => {}); };
+      try {                                                                                  // le son de la caméra (G.711 sur une Tapo) : demandé, G.711 en premier pour éviter toute conversion côté serveur
+        const at = pc.addTransceiver('audio', { direction: 'recvonly' });
+        const caps = window.RTCRtpReceiver && RTCRtpReceiver.getCapabilities && RTCRtpReceiver.getCapabilities('audio');
+        if (caps && at.setCodecPreferences) { const rank = (c) => (/pcma/i.test(c.mimeType) ? 0 : /pcmu/i.test(c.mimeType) ? 1 : 2); at.setCodecPreferences(caps.codecs.slice().sort((a, b) => rank(a) - rank(b))); }
+      } catch (e) { /* navigateur sans cette fonction : vidéo seule, comme avant */ }
+      pc.ontrack = (e) => { this.video.srcObject = e.streams[0]; this.video.play().catch(() => {}); if (e.track && e.track.kind === 'audio') this._setAudio(true); };
       pc.onicecandidate = (e) => { if (e.candidate && ws && ws.readyState === 1) ws.send(JSON.stringify({ type: 'webrtc/candidate', value: e.candidate.candidate })); };
       pc.onconnectionstatechange = () => {
         if (pc.connectionState === 'connected') { connected = true; clearTimeout(this._rtcTimer); this.attempt = 0; this._state('webrtc'); this._watchFrozen(); watchFrames(); }
@@ -181,6 +193,7 @@
         if (typeof m.data === 'string') {
           let d; try { d = JSON.parse(m.data); } catch (e) { return; }
           if (d.type === 'mse' && !this.sb) {
+            this._setAudio(/mp4a|opus|flac|ac-3/i.test(String(d.value)));
             try { this.sb = ms.addSourceBuffer(d.value); this.sb.mode = 'segments'; this.sb.addEventListener('updateend', () => { this._trim(false); pump(); }); } catch (e) { this._scheduleRetry('format non pris en charge'); }
           } else if (d.type === 'error') this._scheduleRetry('erreur serveur');
           return;
@@ -205,6 +218,7 @@
         try {
           const r = await fetch(mp4Url(this.src, h265), { credentials: 'same-origin', cache: 'no-store', signal: abort.signal });
           if (!r.ok || !r.body) { this._scheduleRetry('flux HTTP refusé (' + r.status + ')'); return; }
+          this._setAudio(/mp4a|opus|flac|ac-3/i.test(r.headers.get('Content-Type') || ''));
           try { this.sb = ms.addSourceBuffer(r.headers.get('Content-Type') || 'video/mp4; codecs="avc1.42E01E"'); this.sb.mode = 'segments'; this.sb.addEventListener('updateend', () => { this._trim(false); pump(); }); } catch (e) { this._scheduleRetry('format non pris en charge'); return; }
           const reader = r.body.getReader();
           for (;;) {

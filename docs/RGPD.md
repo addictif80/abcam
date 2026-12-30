@@ -76,3 +76,10 @@ Voir [SECURITY.md](../SECURITY.md) : accès contrôlés par caméra, chiffrement
 
 - Les conditions réelles de 1min.ai (hébergement, conservation, usage des images) : documents du fournisseur à lire par vous avant d'activer l'IA.
 - La licéité de votre cadrage précis (champ de vision de chaque caméra) : à contrôler sur place, caméra par caméra.
+
+## Le son des caméras
+
+- **Écouter en direct** n'enregistre rien : le son est coupé par défaut et ne se déclenche que par un clic sur le bouton haut-parleur.
+- **Enregistrer le son** (case de chaque caméra, désactivée par défaut) est plus sensible que l'image : il peut capter des **conversations**. Ne l'activez pas pour un logement loué, un espace partagé, la voie publique ou le jardin d'un voisin.
+  Là où il est utilisé, informez les personnes concernées. Détail dans [SON.md](SON.md).
+- Les enregistrements avec son suivent la même rétention, les mêmes droits par caméra et la même purge que la vidéo.
