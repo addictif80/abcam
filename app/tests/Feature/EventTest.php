@@ -158,7 +158,7 @@ it('détection : réglages validés, administrateurs seulement, envoyés à nvr-
     ($this->as)($this->admin);
     $this->postJson("/cameras/$id/detection", $payload)->assertOk();
     $fresh = $this->cam->fresh();
-    expect($fresh->detect)->toBe(['enabled' => true, 'sensitivity' => 7, 'zones' => [[0.1, 0.1, 0.5, 0.5]], 'masks' => [[0.6, 0.6, 0.3, 0.3]]])->and($fresh->pre_roll_s)->toBe(5);
+    expect($fresh->detect)->toBe(['enabled' => true, 'sensitivity' => 7, 'zones' => [[[0.1, 0.1], [0.6, 0.1], [0.6, 0.6], [0.1, 0.6]]], 'masks' => [[[0.6, 0.6], [0.9, 0.6], [0.9, 0.9], [0.6, 0.9]]]])->and($fresh->pre_roll_s)->toBe(5);          // les anciens rectangles sont enregistrés en formes à quatre points
     $sync = collect($this->core->calls)->first(fn ($c) => $c[1] === '/sync');
     expect(collect($sync[2]['cameras'])->firstWhere('id', $id)['record']['detect']['sensitivity'])->toBe(7);
     foreach ([['sensitivity' => 0], ['sensitivity' => 11], ['pre_s' => 99], ['post_s' => 500], ['zones' => [[2, 0, 1, 1]]], ['masks' => [['a', 'b', 'c', 'd']]], ['zones' => [[0.1, 0.1]]]] as $bad) {

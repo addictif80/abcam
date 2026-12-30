@@ -53,7 +53,7 @@ pas pour contrôler un accès ni comme preuve.
 ## 5. Vos obligations pratiques
 
 1. **Informer** : panneau visible pour les caméras visibles de l'extérieur ; informer proches, visiteurs, voisins concernés ; un salarié (aide à domicile, jardinier) doit être informé.
-2. **Ne pas filmer** la voie publique, la propriété d'un voisin, les parties communes : utilisez les **masques de confidentialité** (Caméras → réglages de la caméra) ; vérifiez-les par un aperçu.
+2. **Ne pas filmer** la voie publique, la propriété d'un voisin, les parties communes : utilisez les **masques de confidentialité**, en formes libres (Caméras → Zones et masques : posez des points pour suivre le contour d'un trottoir, d'une haie, d'une fenêtre voisine) ; vérifiez-les par un aperçu.
 3. **Limiter la durée** : 7 jours par défaut ; ne verrouillez que ce qui sert (incident, preuve).
 4. **Limiter les accès** : un compte par personne, droits par caméra ; retirez les accès à la fin d'un besoin (retrait du groupe `nvr_*` de l'annuaire : coupure en moins de 5 minutes).
 5. **Droit d'accès et d'effacement** : une personne filmée peut demander à voir ou faire effacer ses images. Export (Relecture → Exporter) et effacement : verrouillage retiré puis purge,

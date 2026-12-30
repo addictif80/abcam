@@ -109,7 +109,7 @@ def test_reinitialisation_apres_mouvement_de_camera():
 
 def test_config_invalide_tolere_et_confiance_bornee():
     c = parse_detect({"enabled": True, "sensitivity": 99, "zones": [[2, 2, 1, 1], "x", [0.1, 0.1, 0.5, 0.5]], "masks": None, "quiet_s": "abc" if False else 1})
-    assert c.sensitivity == 10 and c.zones == [[0.1, 0.1, 0.5, 0.5]] and c.quiet_s == 2.0 and parse_detect(None).enabled is False
+    assert c.sensitivity == 10 and c.zones == [[(0.1, 0.1), (0.6, 0.1), (0.6, 0.6), (0.1, 0.6)]] and c.quiet_s == 2.0 and parse_detect(None).enabled is False      # l'ancien rectangle devient une forme à quatre points
     assert 30 <= confidence(0.0001, c) <= 95 and confidence(1.0, c) == 95
     assert build_mask(DetectCfg(zones=[[0, 0, 1, 1]], masks=[[0, 0, 1, 1]])).sum() == 0
 

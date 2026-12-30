@@ -7,6 +7,8 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
+from . import regions
+
 W, H = 160, 90                       # résolution d'analyse (16:9)
 ANALYSIS_FPS = 4
 
@@ -15,8 +17,8 @@ ANALYSIS_FPS = 4
 class DetectCfg:
     enabled: bool = False
     sensitivity: int = 5                          # 1 (peu sensible) … 10 (très sensible)
-    zones: list = field(default_factory=list)     # rectangles actifs normalisés [x, y, l, h] ; vide = toute l'image
-    masks: list = field(default_factory=list)     # masques (vie privée, ciel, arbres…) normalisés [x, y, l, h], exclus de l'analyse
+    zones: list = field(default_factory=list)     # formes libres actives (polygones normalisés [[x, y], …], 3 à 32 points ; anciens rectangles [x, y, l, h] acceptés) ; vide = toute l'image
+    masks: list = field(default_factory=list)     # masques (vie privée, ciel, arbres…), mêmes formes, exclus de l'analyse
     quiet_s: float = 6.0                          # calme nécessaire pour clore un événement
     gap_s: float = 10.0                           # un nouveau mouvement dans ce délai prolonge le même événement
     min_event_s: float = 1.0
@@ -34,27 +36,16 @@ class DetectCfg:
 def parse_detect(raw) -> DetectCfg:
     if not isinstance(raw, dict):
         return DetectCfg()
-    def rects(v):
-        out = []
-        for r in (v or [])[:16]:
-            try:
-                x, y, w, h = (float(t) for t in r)
-                if 0 <= x < 1 and 0 <= y < 1 and 0 < w <= 1 and 0 < h <= 1:
-                    out.append([x, y, min(w, 1 - x), min(h, 1 - y)])
-            except (TypeError, ValueError):
-                continue
-        return out
-    return DetectCfg(bool(raw.get("enabled")), max(1, min(10, int(raw.get("sensitivity") or 5))), rects(raw.get("zones")), rects(raw.get("masks")),
+    return DetectCfg(bool(raw.get("enabled")), max(1, min(10, int(raw.get("sensitivity") or 5))), regions.normalize(raw.get("zones")), regions.normalize(raw.get("masks")),
                      max(2.0, min(120.0, float(raw.get("quiet_s") or 6))), max(2.0, min(120.0, float(raw.get("gap_s") or 10))))
 
 
 def build_mask(cfg: DetectCfg) -> np.ndarray:
-    """Masque booléen H×W des pixels analysés : zones actives (ou tout) moins les masques."""
-    m = np.zeros((H, W), bool) if cfg.zones else np.ones((H, W), bool)
-    for x, y, w, h in cfg.zones:
-        m[int(y * H):max(int(y * H) + 1, int((y + h) * H + .999)), int(x * W):max(int(x * W) + 1, int((x + w) * W + .999))] = True
-    for x, y, w, h in cfg.masks:
-        m[int(y * H):max(int(y * H) + 1, int((y + h) * H + .999)), int(x * W):max(int(x * W) + 1, int((x + w) * W + .999))] = False
+    """Masque booléen H×W des pixels analysés : zones actives (ou tout) moins les masques. Un masque couvre toujours un peu plus que sa forme, jamais moins."""
+    zones, masks = regions.normalize(cfg.zones), regions.normalize(cfg.masks)
+    m = regions.rasterize(zones, W, H) if zones else np.ones((H, W), bool)
+    if masks:
+        m &= ~regions.rasterize(masks, W, H, cover=True)
     return m
 
 

@@ -173,7 +173,7 @@ class AiAdminController extends Controller
             if (! $sug || count($masks) >= 16) {
                 return response()->json(['message' => 'Aucune zone à ignorer pour le moment.'], 422);
             }
-            $masks[] = $sug['rect'];
+            $masks[] = \App\Support\Regions::shape($sug['rect']) ?? $sug['rect'];           // la zone suspecte devient une forme à quatre points, modifiable dans l'éditeur
             $detect['masks'] = $masks;
             $camera->forceFill(['detect' => $detect])->save();
             DB::table('ai_tuning')->insert(['camera_id' => $camera->id, 'action' => 'mask', 'status' => 'applied', 'by' => 'user', 'judged' => $sug['total'], 'false_rate' => $sug['share'], 'detail' => 'zone ignorée '.implode(', ', $sug['rect'])]);

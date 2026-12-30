@@ -137,12 +137,13 @@ def jpeg_size(data: bytes) -> tuple[int, int]:
 
 
 def blank_mask(w: int, h: int, zones: list, masks: list) -> np.ndarray:
-    """Pixels À CONSERVER : s'il y a des zones surveillées, seulement ces zones ; moins les masques de confidentialité."""
-    keep = np.zeros((h, w), bool) if zones else np.ones((h, w), bool)
-    for x, y, rw, rh in zones:
-        keep[int(y * h):max(int(y * h) + 1, int((y + rh) * h + .999)), int(x * w):max(int(x * w) + 1, int((x + rw) * w + .999))] = True
-    for x, y, rw, rh in masks:
-        keep[int(y * h):max(int(y * h) + 1, int((y + rh) * h + .999)), int(x * w):max(int(x * w) + 1, int((x + rw) * w + .999))] = False
+    """Pixels À CONSERVER : s'il y a des zones surveillées, seulement ces zones ; moins les masques de confidentialité (formes libres ou anciens rectangles).
+    Un masque couvre toujours un peu plus que sa forme, jamais moins : ce qui est masqué n'est JAMAIS analysé ni envoyé."""
+    from . import regions
+    z, m = regions.normalize(zones), regions.normalize(masks)
+    keep = regions.rasterize(z, w, h) if z else np.ones((h, w), bool)
+    if m:
+        keep &= ~regions.rasterize(m, w, h, cover=True)
     return keep
 
 

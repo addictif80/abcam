@@ -46,20 +46,19 @@ class RecordingAdminController extends Controller
         return response()->json(['ok' => true, 'sync' => $sync['ok']]);
     }
 
-    /** Détection de mouvement : activation, sensibilité, avant/après d'un événement, zones actives et masques de confidentialité (rectangles normalisés). */
+    /** Détection de mouvement : activation, sensibilité, avant/après d'un événement, zones actives et masques de confidentialité (formes libres : polygones normalisés ; anciens rectangles acceptés, enregistrés en polygones). */
     public function detection(Request $request, Camera $camera): JsonResponse
     {
-        $rect = ['array', 'size:4'];
         $d = $request->validate([
             'enabled' => ['required', 'boolean'], 'sensitivity' => ['required', 'integer', 'between:1,10'], 'pre_s' => ['required', 'integer', 'between:0,30'], 'post_s' => ['required', 'integer', 'between:0,120'],
-            'zones' => ['nullable', 'array', 'max:16'], 'zones.*' => $rect, 'zones.*.*' => ['numeric', 'between:0,1'],
-            'masks' => ['nullable', 'array', 'max:16'], 'masks.*' => $rect, 'masks.*.*' => ['numeric', 'between:0,1'],
+            'zones' => ['nullable', 'array', 'max:16'], 'zones.*' => [\App\Support\Regions::rule('zones')],
+            'masks' => ['nullable', 'array', 'max:16'], 'masks.*' => [\App\Support\Regions::rule('masques')],
         ]);
         $usesEvents = $camera->record_mode === 'event' || ($camera->record_mode === 'schedule' && collect($camera->record_schedule['windows'] ?? [])->contains(fn ($w) => ($w['mode'] ?? '') === 'event'));
         if (! $d['enabled'] && $usesEvents) {
             return response()->json(['message' => 'Cette caméra enregistre sur événement : changez d\'abord son mode d\'enregistrement avant de désactiver la détection.'], 422);
         }
-        $fill = ['detect' => ['enabled' => $d['enabled'], 'sensitivity' => $d['sensitivity'], 'zones' => $d['zones'] ?? [], 'masks' => $d['masks'] ?? []],
+        $fill = ['detect' => ['enabled' => $d['enabled'], 'sensitivity' => $d['sensitivity'], 'zones' => \App\Support\Regions::normalize($d['zones'] ?? []), 'masks' => \App\Support\Regions::normalize($d['masks'] ?? [])],
             'pre_roll_s' => $d['pre_s'], 'post_roll_s' => $d['post_s']];
         if ((int) ($camera->detect['sensitivity'] ?? 5) !== (int) $d['sensitivity']) {
             // Réglage manuel : c'est la nouvelle « base » du réglage automatique de l'IA, qui repart de zéro (proposition en attente annulée, délai de 24 h).
