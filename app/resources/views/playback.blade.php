@@ -40,7 +40,7 @@
         <button id="fnext" class="sec sm" type="button" title="Image suivante">⏭</button>
         <button id="fwd10" class="sec sm" type="button" title="Avancer de 10 secondes">+10 s</button>
         <button id="fwd1m" class="sec sm" type="button" title="Avancer d'une minute">+1 min</button>
-        <select id="speed" aria-label="Vitesse"><option>0.5</option><option selected>1</option><option>2</option><option>4</option><option>8</option><option>16</option></select>
+        <select id="speed" aria-label="Vitesse et sens de lecture"><optgroup label="Arrière"><option value="-16">◀ ×16</option><option value="-8">◀ ×8</option><option value="-4">◀ ×4</option><option value="-2">◀ ×2</option><option value="-1.5">◀ ×1,5</option><option value="-1">◀ ×1</option></optgroup><optgroup label="Avant"><option value="0.5">×0,5</option><option value="1" selected>×1</option><option value="1.5">×1,5</option><option value="2">×2</option><option value="4">×4</option><option value="8">×8</option><option value="16">×16</option></optgroup></select>
     </div>
     <div class="row pbctl">
         <button id="evprev" class="sec sm" type="button" title="Événement précédent">‹ Événement</button>

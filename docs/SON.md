@@ -26,3 +26,17 @@ partagé. Écouter en direct n'enregistre rien. Voir `docs/RGPD.md`.
 Éprouvé avec de vraies caméras simulées (G.711 comme une Tapo), le vrai go2rtc et un vrai navigateur : son WebRTC (niveau mesuré), MSE et flux HTTP (octets audio décodés), un seul son à la fois, plein écran,
 tampon d'événement avec et sans son, relecture avec et sans bouton selon le segment.
 **À tester par vous** : vos vraies Tapo (le micro est-il activé ? le son passe-t-il en direct et en relecture ?), les téléphones (iPhone : lecture du son dans le navigateur), et le niveau sonore réel.
+
+## Parler à une caméra (interphone) : pas encore, et pourquoi
+L'application Tapo permet de parler dans le haut-parleur de la caméra. Ce n'est **pas** dans le panneau, et je ne l'ai pas réalisé : cela dépend de la façon dont **votre** caméra accepte le son qu'on lui envoie.
+
+- **Voie standard (RTSP / ONVIF « canal retour »)** : si la caméra annonce un canal retour, le micro du navigateur peut être envoyé par go2rtc, sans mot de passe supplémentaire. C'est la voie que je réaliserais.
+- **Voie propriétaire Tapo** : sinon, l'interphone passe par le protocole local de Tapo, qui exige le mot de passe de votre compte TP-Link, **et vos deux caméras le refusent déjà** (« Invalid authentication data », avec suspension d'environ 30 minutes à chaque essai raté).
+  Je ne la tenterai pas sans fait nouveau.
+
+Pour savoir dans quel cas vous êtes, sans aucun risque (une demande RTSP par flux, aucun essai de mot de passe, aucun protocole Tapo) :
+```bash
+/opt/nvr/venv/bin/python -m nvr_core.diag 192.168.1.118 --backchannel
+```
+Le « Verdict » dit si la caméra annonce un canal retour. Si oui, je réalise l'interphone (appui long pour parler, réservé aux utilisateurs qui peuvent piloter la caméra, un seul à la fois, durée limitée, inscrit au journal d'audit, jamais enregistré).
+

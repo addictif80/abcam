@@ -1,6 +1,7 @@
 """Diagnostic ONVIF d'une caméra : montre ce qu'elle répond réellement (services, profils, capacités PTZ).
 Usage (en root sur la VM) :  /opt/nvr/venv/bin/python -m nvr_core.diag 192.168.1.118 [port-onvif]
 Avec --light : sonde la lumière / le projecteur / la sirène par le protocole Tapo (lecture seule, aucune commande d'allumage).
+Avec --backchannel : regarde (RTSP seulement, sans aucun protocole Tapo) si la caméra annonce un canal « retour » pour parler dans son haut-parleur (interphone).
 Le compte caméra est demandé au clavier (jamais en argument ni dans l'historique du shell).
 Par défaut AUCUNE commande de mouvement n'est envoyée. Avec --move : après confirmation, un très court mouvement (0,5 s) puis un arrêt,
 et la réponse brute de la caméra (utile quand le joystick ne fait rien)."""
@@ -21,12 +22,29 @@ def main() -> int:
     args = [a for a in sys.argv[1:] if not a.startswith("--")]
     move = "--move" in sys.argv
     light = "--light" in sys.argv
+    backchannel = "--backchannel" in sys.argv
     if not args:
         print(__doc__)
         return 2
     ip, port = args[0], int(args[1]) if len(args) > 1 else 2020
     user = input("Compte caméra : ").strip()
     pwd = getpass.getpass("Mot de passe : ")
+    if backchannel:
+        from .rtsp import describe
+        print("--- Canal « retour » (interphone) : RTSP seulement, une demande DESCRIBE par flux, aucun essai de mot de passe ---")
+        found = False
+        for path in ("stream1", "stream2"):
+            r = describe(ip, 554, path, user, pwd, backchannel=True)
+            if not r["ok"]:
+                print(f"✘ {path} : réponse RTSP {r['status'] or 'aucune (port 554 injoignable ?)'}")
+                continue
+            bc = r.get("backchannel") or []
+            found = found or bool(bc)
+            print(f"✔ {path} : vidéo {r['video']}, micro de la caméra {r['audio'] or 'aucun'}, canal retour : " + (", ".join(f"{b['codec']}/{b['rate']}" for b in bc) if bc else "non annoncé"))
+        print("Verdict : " + ("la caméra annonce un canal retour : l'interphone est possible sans protocole Tapo." if found else
+              "aucun canal retour annoncé par RTSP : l'interphone de la caméra passe par le protocole propriétaire Tapo (mot de passe TP-Link), qui refuse déjà cette caméra."))
+        if not (move or light):
+            return 0
     cl = OnvifClient(ip, port, user, pwd)
     steps = [("services annoncés", lambda: cl.services()), ("profil média", lambda: cl.profile_token()),
              ("capacités PTZ (GetNodes)", lambda: cl.capabilities()), ("positions enregistrées", lambda: cl.presets())]

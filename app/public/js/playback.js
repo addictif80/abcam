@@ -38,6 +38,7 @@
     let j = null; try { j = await r.json(); } catch (e) { /* corps vide */ }
     return { status: r.status, data: j || {} };
   }
+  const rate = () => Math.max(0.0625, Math.abs(speed));                                                 // `speed` < 0 : lecture arrière, faite par déplacements successifs (le lecteur HTML ne sait pas reculer)
   const msg = (t) => { $('pbmsg').textContent = t || ''; };
   const actmsg = (t) => { $('actmsg').textContent = t || ''; };
   const iso = (ms) => new Date(ms).toISOString();
@@ -63,8 +64,8 @@
   const svgIcon = (name) => { const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); s.setAttribute('class', 'ic'); const u = document.createElementNS('http://www.w3.org/2000/svg', 'use'); u.setAttribute('href', '#i-' + name); s.append(u); return s; };
   function applySound() {
     lanes.forEach((l) => {
-      const has = !!(l.activeSeg && l.activeSeg.audio), on = soundLane === l.id && has;
-      l.active.muted = !on; l.idle.muted = !(soundLane === l.id);                                    // la voie qui a le son garde le son d'un segment à l'autre
+      const has = !!(l.activeSeg && l.activeSeg.audio), on = soundLane === l.id && has, audible = speed > 0 && speed <= 2;      // pas de son en lecture arrière ni au-delà de ×2
+      l.active.muted = !(on && audible); l.idle.muted = !(soundLane === l.id && audible);                                    // la voie qui a le son garde le son d'un segment à l'autre
       l.snd.hidden = !has && soundLane !== l.id;
       if (l.snd.dataset.on !== String(on)) { l.snd.dataset.on = String(on); l.snd.setAttribute('aria-pressed', on ? 'true' : 'false'); l.snd.setAttribute('aria-label', (on ? 'Couper le son de ' : 'Activer le son de ') + l.name); l.snd.replaceChildren(svgIcon(on ? 'sound' : 'mute')); }
     });
@@ -296,10 +297,10 @@
     l.el.classList.remove('nodata'); l.msgEl.textContent = ''; l.activeSeg = s;
     const v = l.active, at = Math.max(0, (t - s.start) / 1000);
     if (v.dataset.seg === String(s.id) && v.readyState >= 1) {          // même segment déjà chargé : on se contente de déplacer la lecture
-      l.loading = false; v.currentTime = at; v.playbackRate = speed; if (autoplay) v.play().catch(() => {}); else v.pause(); return;
+      l.loading = false; v.currentTime = at; v.playbackRate = rate(); if (autoplay && speed > 0) v.play().catch(() => {}); else v.pause(); return;
     }
     l.loading = true; setSrc(v, s);
-    v.onloadedmetadata = () => { if (mySeq !== l.seq) return; l.loading = false; v.currentTime = at; v.playbackRate = speed; if (autoplay) v.play().catch(() => {}); };
+    v.onloadedmetadata = () => { if (mySeq !== l.seq) return; l.loading = false; v.currentTime = at; v.playbackRate = rate(); if (autoplay && speed > 0) v.play().catch(() => {}); else v.pause(); };
   }
   function seek(t, autoplay) {
     t = Math.min(t, Date.now());
@@ -327,13 +328,14 @@
         const nx = segAfter(l, s.start); if (nx && nx.start - s.end < 2000) { l.preloaded = nx; setSrc(l.idle, nx); l.idle.preload = 'auto'; l.idle.load(); }
       }
     } else if (l.preloaded && l.preloaded.id === s.id && l.idle.readyState >= 2) {                       // bascule sans coupure visible
-      const v = l.idle; v.playbackRate = speed; v.currentTime = Math.max(0, (cur - s.start) / 1000); v.play().catch(() => {}); l.active.pause(); show(l, v);
+      const v = l.idle; v.playbackRate = rate(); v.currentTime = Math.max(0, (cur - s.start) / 1000); v.play().catch(() => {}); l.active.pause(); show(l, v);
       l.activeSeg = s; l.preloaded = null; l.el.classList.remove('nodata'); l.msgEl.textContent = '';
     } else seekLane(l, cur, true);
   }
   function tick() {
     const now = performance.now(), dt = now - lastTick; lastTick = now;
     if (scrubbing || !playing || !lanes.length) return;
+    if (speed < 0) { tickBack(dt); return; }
     const p = lanes[0]; let driven = false;
     if (p.activeSeg && cur >= p.activeSeg.start - 300 && cur < p.activeSeg.end + 300) {
       if (p.loading) driven = true;                                                                    // la voie principale charge : l'horloge attend
@@ -358,13 +360,40 @@
     if (now - lastFetch > 30000 || Math.abs(cur - fetchCenter) > 12 * HOUR) { lastFetch = now; if (!document.hidden) loadData(); }
     draw();
   }
+  /** Lecture ARRIÈRE : le lecteur HTML ne sait pas reculer ; on fait donc reculer l'horloge et on place la vidéo (en pause) à l'instant voulu, image après image. */
+  const prevEnd = (t) => { const e = lanes.flatMap((l) => l.segs).filter((s) => s.end <= t).map((s) => s.end); return e.length ? Math.max(...e) : null; };
+  function tickBack(dt) {
+    cur += dt * speed;                                                                                  // speed < 0
+    if (!lanes.some((l) => segAt(l, cur))) {                                                           // trou : on saute à la fin du segment précédent
+      const pe = prevEnd(cur);
+      if (pe === null) { pauseAll(); msg('Début des enregistrements'); draw(); return; }
+      if (cur - pe > 1500) msg('Pas d\'enregistrement entre ces deux segments'); cur = pe - 50;
+    }
+    lanes.forEach((l) => {
+      const s = segAt(l, cur);
+      if (!s) { if (l.activeSeg) { l.activeSeg = null; l.active.pause(); l.el.classList.add('nodata'); l.msgEl.textContent = 'Pas d\'enregistrement'; } return; }
+      if (!l.activeSeg || l.activeSeg.id !== s.id) { seekLane(l, cur, false); return; }                // autre segment : on le charge, en pause
+      const v = l.active; if (!v.paused) v.pause();
+      if (!l.loading && v.readyState >= 1 && !v.seeking) v.currentTime = Math.max(0, (cur - s.start) / 1000);
+    });
+    if (eventsOnly) {
+      const evs = visibleEvents();
+      if (!evs.some((x) => cur >= x.start - PRE && cur <= x.end + POST)) {
+        const pv = evs.slice().reverse().find((x) => x.end + POST < cur);
+        if (pv) seek(pv.end + POST, true); else { pauseAll(); msg('Début des événements'); }
+      }
+    }
+    const now = performance.now();
+    if (now - lastFetch > 30000 || Math.abs(cur - fetchCenter) > 12 * HOUR) { lastFetch = now; if (!document.hidden) loadData(); }
+    draw();
+  }
   let lastFetch = performance.now(), ready = false;
   setInterval(tick, 250);
 
   // ---- commandes --------------------------------------------------------------------------------------------------------------------
   $('play').addEventListener('click', () => {
     if (playing) pauseAll();
-    else if (lanes.some((l) => l.activeSeg)) { lanes.forEach((l) => { if (l.activeSeg) { l.active.playbackRate = speed; l.active.play().catch(() => {}); } }); setPlaying(true); lastTick = performance.now(); }
+    else if (lanes.some((l) => l.activeSeg)) { lanes.forEach((l) => { if (l.activeSeg) { l.active.playbackRate = rate(); if (speed > 0) l.active.play().catch(() => {}); else l.active.pause(); } }); setPlaying(true); lastTick = performance.now(); }
     else seek(cur, true);
   });
   const jump = (ms) => seek(Math.min(Math.max(cur + ms, cur - 24 * HOUR), Date.now()), playing || lanes.some((l) => l.activeSeg));
@@ -376,7 +405,12 @@
     setTimeout(() => { cur = p.activeSeg.start + p.active.currentTime * 1000; lanes.slice(1).forEach((l) => { const s = segAt(l, cur); if (s && l.activeSeg && l.activeSeg.id === s.id) l.active.currentTime = (cur - s.start) / 1000; }); draw(); }, 60);
   };
   $('fprev').addEventListener('click', () => step(-1)); $('fnext').addEventListener('click', () => step(1));
-  $('speed').addEventListener('change', (e) => { speed = Number(e.target.value); lanes.forEach((l) => { l.active.playbackRate = speed; l.idle.playbackRate = speed; }); });
+  $('speed').addEventListener('change', (e) => {
+    const was = speed; speed = Number(e.target.value);
+    lanes.forEach((l) => { l.active.playbackRate = rate(); l.idle.playbackRate = rate(); if (speed < 0) l.active.pause(); });
+    if (was < 0 && speed > 0 && playing) seek(cur, true);                                              // retour à la lecture normale : on repart de l'instant courant
+    lastTick = performance.now();
+  });
   async function goDay(d) { pauseAll(); lanes.forEach((l) => { l.activeSeg = null; l.loading = false; l.seq++; }); level = LEVELS.length - 1; cur = Math.min(localMidnight(d), Date.now()); msg(''); draw(); await loadData(); }
   $('day').addEventListener('change', (e) => { if (e.target.value) goDay(e.target.value); });
   $('dprev').addEventListener('click', () => goDay(addDays(dayStr(cur), -1))); $('dnext').addEventListener('click', () => goDay(addDays(dayStr(cur), 1)));
