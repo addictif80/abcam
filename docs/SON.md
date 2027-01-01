@@ -27,16 +27,17 @@ partagé. Écouter en direct n'enregistre rien. Voir `docs/RGPD.md`.
 tampon d'événement avec et sans son, relecture avec et sans bouton selon le segment.
 **À tester par vous** : vos vraies Tapo (le micro est-il activé ? le son passe-t-il en direct et en relecture ?), les téléphones (iPhone : lecture du son dans le navigateur), et le niveau sonore réel.
 
-## Parler à une caméra (interphone) : pas encore, et pourquoi
-L'application Tapo permet de parler dans le haut-parleur de la caméra. Ce n'est **pas** dans le panneau, et je ne l'ai pas réalisé : cela dépend de la façon dont **votre** caméra accepte le son qu'on lui envoie.
+## Parler à une caméra (interphone) : pas possible ici
+L'application Tapo permet de parler dans le haut-parleur de la caméra. Ce n'est **pas** dans le panneau, et ce n'est pas réalisable proprement avec vos caméras :
 
-- **Voie standard (RTSP / ONVIF « canal retour »)** : si la caméra annonce un canal retour, le micro du navigateur peut être envoyé par go2rtc, sans mot de passe supplémentaire. C'est la voie que je réaliserais.
-- **Voie propriétaire Tapo** : sinon, l'interphone passe par le protocole local de Tapo, qui exige le mot de passe de votre compte TP-Link, **et vos deux caméras le refusent déjà** (« Invalid authentication data », avec suspension d'environ 30 minutes à chaque essai raté).
-  Je ne la tenterai pas sans fait nouveau.
+- **Voie standard (RTSP / ONVIF « canal retour »)** : la caméra doit l'annoncer. **Vérifié sur votre caméra 192.168.1.118 : elle ne l'annonce pas** (ni sur `stream1`, ni sur `stream2` : seulement son micro en G.711).
+- **Voie propriétaire Tapo** : c'est alors la seule, et elle exige le mot de passe de votre compte TP-Link. **Vos deux caméras refusent déjà ce protocole** (« Invalid authentication data », avec suspension d'environ 30 minutes de leur accès local à chaque essai raté).
+  Je ne la tente donc pas.
 
-Pour savoir dans quel cas vous êtes, sans aucun risque (une demande RTSP par flux, aucun essai de mot de passe, aucun protocole Tapo) :
+**En pratique** : continuez à utiliser l'application Tapo pour parler (les deux fonctionnent en même temps, le panneau ne la gêne pas). Le panneau sert à écouter, voir et relire.
+
+Pour vérifier une autre caméra (sans aucun risque : deux demandes RTSP, aucun protocole Tapo, aucun essai de mot de passe) :
 ```bash
-/opt/nvr/venv/bin/python -m nvr_core.diag 192.168.1.118 --backchannel
+/opt/nvr/venv/bin/python -m nvr_core.diag <IP de la caméra> --backchannel
 ```
-Le « Verdict » dit si la caméra annonce un canal retour. Si oui, je réalise l'interphone (appui long pour parler, réservé aux utilisateurs qui peuvent piloter la caméra, un seul à la fois, durée limitée, inscrit au journal d'audit, jamais enregistré).
-
+Si un jour une caméra annonce un canal retour, l'interphone devient possible (appui long pour parler, réservé aux utilisateurs qui peuvent piloter la caméra, un seul à la fois, durée limitée, inscrit au journal d'audit, jamais enregistré).
