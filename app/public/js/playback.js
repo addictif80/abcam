@@ -446,7 +446,7 @@
   });
   const lockRange = async (locked) => {
     const l = lanes[0], [a, b] = range(); const r = await post('/rec/' + l.id + '/verrou', { from: iso(a), to: iso(b), locked });
-    actmsg(r.status === 200 ? (locked ? 'Plage conservée : elle ne sera pas purgée.' : 'Plage libérée (les segments liés à un événement conservé restent protégés).') : 'Opération refusée.');
+    actmsg(r.status === 200 ? (locked ? 'Plage conservée : elle ne sera pas purgée' + (r.data.events ? ' (' + r.data.events + ' événement' + (r.data.events > 1 ? 's' : '') + ' verrouillé' + (r.data.events > 1 ? 's' : '') + ' avec elle).' : '.') : 'Plage libérée (les segments liés à un événement conservé restent protégés).') : 'Opération refusée.');
     await loadData();
   };
   $('lock').addEventListener('click', () => lockRange(true)); $('unlock').addEventListener('click', () => lockRange(false));

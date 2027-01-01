@@ -121,11 +121,18 @@ class RecordingToolsController extends Controller
         abort_if($to->getTimestamp() - $from->getTimestamp() > self::MAX_LOCK_S, 422, 'Plage trop longue (6 h maximum).');
         $f = $from->format('Y-m-d H:i:s.v');
         $t = $to->format('Y-m-d H:i:s.v');
-        DB::transaction(function () use ($camera, $d, $f, $t) {
+        $nEvents = 0;
+        DB::transaction(function () use ($camera, $d, $f, $t, &$nEvents) {
             $q = DB::table('segments')->where('camera_id', $camera->id)->where('start_at', '<', $t)->where('end_at', '>', $f);
             if ($d['locked']) {
                 $q->update(['locked' => true]);
                 \App\Support\Offsite::enqueueSegments($camera->id, $f, $t);            // copie hors site dès le verrouillage
+                // Les ÉVÉNEMENTS de la plage sont conservés avec elle (image, clip, relecture, copie hors site) : sinon la vidéo serait gardée mais plus ses images ni sa liste « verrouillés ».
+                $events = DB::table('events')->where('camera_id', $camera->id)->where('started_at', '<', $t)->whereRaw('COALESCE(ended_at, started_at) > ?', [$f])->get();
+                foreach ($events as $e) {
+                    \App\Support\EventLock::set($e, true);
+                }
+                $nEvents = $events->count();
 
                 return;
             }
@@ -139,9 +146,9 @@ class RecordingToolsController extends Controller
                 }
             }
         });
-        Audit::record($d['locked'] ? 'range_locked' : 'range_unlocked', $request->user()->id, $request->user()->login, "caméra {$camera->id}");
+        Audit::record($d['locked'] ? 'range_locked' : 'range_unlocked', $request->user()->id, $request->user()->login, "caméra {$camera->id}".($d['locked'] ? ", {$nEvents} événement(s)" : ''));
 
-        return response()->json(['ok' => true]);
+        return response()->json(['ok' => true, 'events' => $nEvents]);
     }
 
     // ---- export d'extrait -----------------------------------------------------------------------------------------------

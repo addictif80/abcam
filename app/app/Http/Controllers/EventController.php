@@ -82,28 +82,7 @@ class EventController extends Controller
         $e = $this->find($request, $event);
         abort_unless($this->canLock($request->user(), $e->camera_id), 403);
         $d = $request->validate(['locked' => ['required', 'boolean']]);
-        $cam = DB::table('cameras')->where('id', $e->camera_id)->first(['pre_roll_s', 'post_roll_s']);
-        $from = CarbonImmutable::parse($e->started_at, 'UTC')->subSeconds((int) $cam->pre_roll_s + 65)->format('Y-m-d H:i:s.v');
-        $to = CarbonImmutable::parse($e->ended_at ?? $e->started_at, 'UTC')->addSeconds((int) $cam->post_roll_s + 65)->format('Y-m-d H:i:s.v');
-        DB::transaction(function () use ($e, $d, $from, $to) {
-            DB::table('events')->where('id', $e->id)->update(['locked' => $d['locked']]);
-            if ($d['locked']) {
-                DB::table('segments')->where('camera_id', $e->camera_id)->where('start_at', '<', $to)->where('end_at', '>', $from)->update(['locked' => true]);
-                \App\Support\Offsite::enqueueEvent($e);                                 // copie hors site : l'événement et sa relecture partent dès le verrouillage
-                \App\Support\Offsite::enqueueSegments($e->camera_id, $from, $to);
-            } else {
-                // On ne déverrouille que les segments qu'aucun AUTRE événement verrouillé ne couvre.
-                $keep = DB::table('events')->where('camera_id', $e->camera_id)->where('locked', true)->where('id', '!=', $e->id)->get(['started_at', 'ended_at']);
-                $ids = DB::table('segments')->where('camera_id', $e->camera_id)->where('start_at', '<', $to)->where('end_at', '>', $from)->where('locked', true)->get(['id', 'start_at', 'end_at']);
-                foreach ($ids as $s) {
-                    $covered = $keep->contains(fn ($o) => $s->start_at < CarbonImmutable::parse($o->ended_at ?? $o->started_at, 'UTC')->addSeconds(90)->format('Y-m-d H:i:s.v')
-                        && $s->end_at > CarbonImmutable::parse($o->started_at, 'UTC')->subSeconds(70)->format('Y-m-d H:i:s.v'));
-                    if (! $covered) {
-                        DB::table('segments')->where('id', $s->id)->update(['locked' => false]);
-                    }
-                }
-            }
-        });
+        DB::transaction(fn () => \App\Support\EventLock::set($e, (bool) $d['locked']));
         Audit::record($d['locked'] ? 'event_locked' : 'event_unlocked', $request->user()->id, $request->user()->login, "événement {$e->id}");
 
         return response()->json(['ok' => true, 'locked' => (bool) $d['locked']]);

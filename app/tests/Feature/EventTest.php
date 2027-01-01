@@ -174,3 +174,60 @@ it('la page des événements : caméras autorisées, aucun script en ligne, él�
     preg_match_all('/\$\(\'([A-Za-z0-9_]+)\'\)/', $js, $m);
     expect(array_values(array_filter(array_unique($m[1]), fn ($id) => ! str_contains($html, 'id="'.$id.'"'))))->toBe([]);
 });
+
+it('conserver une plage dans la relecture verrouille AUSSI les événements qu\'elle contient (et ils apparaissent dans « verrouillés »)', function () {
+    ($this->as)($this->user);
+    $seg = fn ($t) => DB::table('segments')->insertGetId(['camera_id' => $this->cam->id, 'start_at' => $t, 'end_at' => date('Y-m-d H:i:s', strtotime($t.' UTC') + 60), 'path' => 'rec/cam1/'.date('Ymd\THis\Z', strtotime($t.' UTC')).'.mp4', 'size' => 1]);
+    $s2 = $seg('2026-12-24 11:00:00'); $sFar = $seg('2026-12-24 14:00:00');
+    expect($this->getJson('/evenements/liste?locked=1')->json('events'))->toBe([]);                                 // rien de verrouillé au départ
+    $r = $this->postJson("/rec/{$this->cam->id}/verrou", ['from' => '2026-12-24T10:30:00Z', 'to' => '2026-12-24T11:30:00Z', 'locked' => true])->assertOk();
+    expect($r->json('events'))->toBe(1);                                                                               // e2 (11:00) seulement
+    expect(DB::table('events')->whereIn('id', [$this->e1, $this->e3, $this->e4])->pluck('locked')->map(fn ($v) => (int) $v)->all())->toBe([0, 0, 0])
+        ->and((int) DB::table('events')->where('id', $this->e2)->value('locked'))->toBe(1)
+        ->and((int) DB::table('segments')->where('id', $s2)->value('locked'))->toBe(1)
+        ->and((int) DB::table('segments')->where('id', $sFar)->value('locked'))->toBe(0);
+    $l = $this->getJson('/evenements/liste?locked=1')->json('events');                                               // le symptôme signalé : la liste « verrouillés » restait vide
+    expect(array_column($l, 'id'))->toBe([$this->e2])->and($l[0]['locked'])->toBeTrue();
+    expect(DB::table('audit_log')->where('action', 'range_locked')->value('detail'))->toContain('1 événement');
+});
+
+it('les événements qui chevauchent les bords de la plage sont verrouillés, ceux qui n\'y touchent pas non', function () {
+    ($this->as)($this->user);
+    $open = DB::table('events')->insertGetId(['camera_id' => $this->cam->id, 'started_at' => '2026-12-24 13:00:00', 'ended_at' => null, 'type' => 'motion', 'source' => 'motion']);   // événement en cours (sans fin)
+    $this->postJson("/rec/{$this->cam->id}/verrou", ['from' => '2026-12-24T09:59:55Z', 'to' => '2026-12-24T10:00:05Z', 'locked' => true])->assertOk()->assertJsonPath('events', 1);   // e1 : 10:00:00 → 10:00:10
+    expect((int) DB::table('events')->where('id', $this->e1)->value('locked'))->toBe(1);
+    $this->postJson("/rec/{$this->cam->id}/verrou", ['from' => '2026-12-24T12:59:00Z', 'to' => '2026-12-24T13:01:00Z', 'locked' => true])->assertOk()->assertJsonPath('events', 1);
+    expect((int) DB::table('events')->where('id', $open)->value('locked'))->toBe(1)->and((int) DB::table('events')->where('id', $this->e3)->value('locked'))->toBe(0);
+    $this->postJson("/rec/{$this->cam->id}/verrou", ['from' => '2026-12-24T10:00:10Z', 'to' => '2026-12-24T10:10:00Z', 'locked' => true])->assertOk()->assertJsonPath('events', 0);   // juste après la fin de e1
+});
+
+it('libérer une plage ne déverrouille pas les événements, et la vidéo qu\'ils protègent reste verrouillée', function () {
+    ($this->as)($this->user);
+    $seg = DB::table('segments')->insertGetId(['camera_id' => $this->cam->id, 'start_at' => '2026-12-24 11:00:00', 'end_at' => '2026-12-24 11:01:00', 'path' => 'rec/cam1/20261224T110000Z.mp4', 'size' => 1]);
+    $this->postJson("/rec/{$this->cam->id}/verrou", ['from' => '2026-12-24T10:50:00Z', 'to' => '2026-12-24T11:10:00Z', 'locked' => true])->assertOk();
+    $r = $this->postJson("/rec/{$this->cam->id}/verrou", ['from' => '2026-12-24T10:50:00Z', 'to' => '2026-12-24T11:10:00Z', 'locked' => false])->assertOk();
+    expect($r->json('events'))->toBe(0)
+        ->and((int) DB::table('events')->where('id', $this->e2)->value('locked'))->toBe(1)                      // l'événement reste conservé
+        ->and((int) DB::table('segments')->where('id', $seg)->value('locked'))->toBe(1);                       // et la vidéo qu'il protège aussi
+    $this->postJson("/evenements/{$this->e2}/verrou", ['locked' => false])->assertOk();                        // c'est en déverrouillant l'événement qu'on libère tout
+    expect((int) DB::table('segments')->where('id', $seg)->value('locked'))->toBe(0);
+});
+
+it('conserver une plage : droits par caméra, autre caméra intacte, plage trop longue refusée', function () {
+    ($this->as)($this->other);                                                                                        // aucun droit sur la caméra
+    $this->postJson("/rec/{$this->cam->id}/verrou", ['from' => '2026-12-24T10:30:00Z', 'to' => '2026-12-24T11:30:00Z', 'locked' => true])->assertForbidden();
+    expect((int) DB::table('events')->where('id', $this->e2)->value('locked'))->toBe(0);
+    ($this->as)($this->admin);
+    $this->postJson("/rec/{$this->cam->id}/verrou", ['from' => '2026-12-24T11:00:00Z', 'to' => '2026-12-24T11:45:00Z', 'locked' => true])->assertOk()->assertJsonPath('events', 1);
+    expect((int) DB::table('events')->where('id', $this->e4)->value('locked'))->toBe(0);                           // e4 : autre caméra, même heure
+    $this->postJson("/rec/{$this->cam->id}/verrou", ['from' => '2026-12-24T00:00:00Z', 'to' => '2026-12-24T07:00:00Z', 'locked' => true])->assertStatus(422);
+});
+
+it('conserver une plage envoie aussi les fichiers des événements verrouillés hors site', function () {
+    Settings::set('offsite_enabled', '1'); Settings::set('offsite_host', '100.64.0.9'); Settings::set('offsite_key', 'NVRK-AAAA-BBBB', true);
+    ($this->as)($this->user);
+    $this->postJson("/rec/{$this->cam->id}/verrou", ['from' => '2026-12-24T10:30:00Z', 'to' => '2026-12-24T11:30:00Z', 'locked' => true])->assertOk();
+    $paths = DB::table('offsite_files')->pluck('path')->all();
+    expect($paths)->toContain('ev/cam'.$this->cam->id.'/20261224T110000Z_1.jpg')->toContain('ev/cam'.$this->cam->id.'/20261224T110000Z_1.mp4')->toContain('ev/cam'.$this->cam->id.'/20261224T110000Z_1_t.jpg')
+        ->and(collect($paths)->contains(fn ($p) => str_contains($p, '20261224T100000Z')))->toBeFalse();                                        // pas ceux des événements hors plage
+});
