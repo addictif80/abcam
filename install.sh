@@ -6,7 +6,12 @@ set -euo pipefail
 umask 022   # le code et le venv doivent être lisibles par les utilisateurs de service ; les secrets sont restreints explicitement
 
 REPO_URL="${NVR_REPO_URL:-https://github.com/addictif80/abcam}"
-REF="${NVR_REF:-main}"
+# Version à installer : NVR_REF (tag vX.Y.Z ou branche) ; à défaut, CELLE DÉJÀ INSTALLÉE (un tag ou une branche), pour qu'un simple « ./install.sh » de remise en conformité ne change pas de version.
+REF="${NVR_REF:-}"
+if [ -z "$REF" ] && [ -d /opt/nvr/src/.git ]; then
+  REF="$(git -C /opt/nvr/src symbolic-ref --short -q HEAD 2>/dev/null || git -C /opt/nvr/src describe --exact-match --tags HEAD 2>/dev/null || true)"     # une branche suivie d'abord, sinon le tag installé
+fi
+REF="${REF:-main}"
 SRC=/opt/nvr/src
 STORAGE=/mnt/nvr
 
@@ -71,7 +76,7 @@ if [ -d "$SRC/.git" ]; then
 else
   git clone --quiet "$REPO_URL" "$SRC"
 fi
-git -C "$SRC" checkout --quiet "$REF"
+git -C "$SRC" checkout --quiet "$REF" 2>/dev/null || die "version « $REF » introuvable dans le dépôt : lancez « NVR_REF=<tag vX.Y.Z ou branche> ./install.sh »"
 if git -C "$SRC" show-ref --verify --quiet "refs/remotes/origin/$REF"; then git -C "$SRC" merge --quiet --ff-only "origin/$REF"; fi
 ln -sfn "$SRC/app" /opt/nvr/app
 chmod 0755 /opt/nvr
